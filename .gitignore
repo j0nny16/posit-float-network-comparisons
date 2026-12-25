@@ -1,0 +1,11 @@
+/build/
+/build.log
+/data/
+/results/
+/gan-results*
+/gan-states/
+/gan-trial*
+/opencl/
+/libs/libtorch*
+/libs/cmake-*
+/*.zip

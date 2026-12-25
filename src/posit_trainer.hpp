@@ -1,0 +1,103 @@
+#pragma once
+// posit_trainer.hpp: a network of nets/ with PositNN
+#include <cstring>
+#include <type_traits>
+#include <universal/number/posit/posit.hpp>
+#include <positnn/positnn>
+#include "../nets/fc.hpp"
+#include "start_values.hpp"
+#include "trainer.hpp"
+#include "types.hpp"
+
+template<template<class> class Net, class T, bool classifies>
+class PositTrainer : public Trainer {
+public:
+	using F = typename T::Forward;
+	using B = typename T::Backward;
+	using O = typename T::Optimizer;
+	using L = typename T::Loss;
+	using Label = unsigned short;
+
+	explicit PositTrainer(const Options& o) : scale(o.loss_scale), optimizer(begin(o), AdamOptions<O>(double(float(o.rate)), 0.9, 0.999, 1e-8)) {}
+
+	double train(const Batch& b) override {
+		net.train();
+		const StdTensor<F> output = net.forward(images(b.input));
+		const auto step = [&](auto&& loss) {
+			optimizer.zero_grad();
+			loss.backward(net, scale);
+			optimizer.step(scale);
+			return double(loss.template item<float>());
+		};
+		if constexpr (classifies) return step(cross_entropy_loss<F, B, Label, L>(output, labels(b), Reduction::Mean));
+		else return step(mse_loss<F, F, L>(output, like(b.wanted, output), Reduction::Mean));
+	}
+
+	Tested test(const Batch& b) override {
+		net.eval();
+		StdTensor<F> output = net.forward(images(b.input));
+		Tested r;
+		if constexpr (classifies) {
+			const StdTensor<Label> wanted = labels(b);
+			r.loss = double(cross_entropy_loss<F, B, Label, L>(output, wanted, Reduction::Sum).template item<float>());
+			const auto found = output.template argmax<Label>(1);
+			for (std::size_t i = 0; i < b.size(); ++i) r.correct += found[i] == wanted[i];
+		}
+		else r.loss = double(mse_loss<F, F, L>(output, like(b.wanted, output), Reduction::Sum).template item<float>());
+		r.output.resize(output.size());
+		for (std::size_t i = 0; i < output.size(); ++i) r.output[i] = float(output[i]);
+		return r;
+	}
+
+	std::uint64_t digest() override {
+		std::uint64_t h = 14695981039346656037ull;
+		for (auto const& p : net.parameters()) for (std::size_t i = 0; i < p.weight.size(); ++i) {
+			const double x = p.weight[i].isnar() ? 1e300 : double(p.weight[i]);
+			std::uint64_t bits;
+			std::memcpy(&bits, &x, sizeof bits);
+			h = (h ^ bits) * 1099511628211ull;
+			h ^= h >> 29;
+		}
+		return h;
+	}
+
+private:
+	auto& begin(const Options& o) {
+		net.seed(o.seed);
+		auto& parameters = net.parameters();
+		std::vector<std::vector<std::size_t>> shapes;
+		for (auto const& p : parameters) shapes.push_back(p.weight.shape());
+		const auto values = start_values(shapes, o.seed);
+		std::size_t n = 0;
+		for (auto& p : parameters) {
+			for (std::size_t i = 0; i < p.weight.size(); ++i) p.weight[i] = O(values[n][i]);
+			p.update();
+			++n;
+		}
+		return parameters;
+	}
+	static void convert(const std::vector<float>& from, StdTensor<F>& to) {
+		parallel_blocks(from.size(), 4096, 64, [&](std::size_t first, std::size_t end) { for (std::size_t i = first; i < end; ++i) to[i] = F(from[i]); });
+	}
+	static constexpr bool flat = std::is_same_v<Net<T>, Fc<T>>;
+	static StdTensor<F> images(const std::vector<float>& x) {
+		const std::size_t n = x.size() / 784;
+		StdTensor<F> t = flat ? StdTensor<F>({ n, 784 }) : StdTensor<F>({ n, 1, 28, 28 });
+		convert(x, t);
+		return t;
+	}
+	static StdTensor<F> like(const std::vector<float>& x, const StdTensor<F>& other) {
+		StdTensor<F> t(other.shape());
+		convert(x, t);
+		return t;
+	}
+	static StdTensor<Label> labels(const Batch& b) {
+		StdTensor<Label> t({ b.size() });
+		for (std::size_t i = 0; i < b.size(); ++i) t[i] = b.label[i];
+		return t;
+	}
+
+	double scale;
+	Net<T> net;
+	Adam<O> optimizer;
+};

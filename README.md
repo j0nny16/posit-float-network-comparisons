@@ -1,0 +1,144 @@
+# posit-float-network-comparisons
+
+Trains the same neural networks in posits and in floats and compares the results and the times. It uses
+[fastposit](https://github.com/j0nny16/fastposit) (the posit library),
+[posit-neuralnet](https://github.com/j0nny16/posit-neuralnet/tree/fast-posit) (PositNN) and
+[posit-gpu](https://github.com/j0nny16/posit-gpu) (matrix products on graphics cards), and adapts itself to the computer it is built on.
+
+Most of the code was written by Claude (Anthropic), supervised by j0nny16.
+
+## The GAN with one command
+
+```bash
+git clone https://github.com/j0nny16/posit-float-network-comparisons.git
+```
+
+```bash
+cd posit-float-network-comparisons && bash gan.sh
+```
+
+This fetches the libraries and MNIST, builds everything, and trains the GAN in `float32`, `bfloat16`, `float16`, `posit<16,2>` and
+`posit<8,2>`, 100 epochs each. The floats run on a card of NVIDIA, or in `float32` only on the processor. The posits first run for
+20 epochs, then up to 100, so that a first result is there early. That takes hours; Ctrl+C stops it at any time, and the same command
+goes on after the last complete epoch.
+
+| Option | Effect |
+|---|---|
+| `--cores 6` | at most 6 threads of the processor, to go on using the computer. Always runs with the lowest priority |
+| `--no-card` | leaves the graphics card alone; much slower |
+| `--trial` | a tiny network, a few minutes after the build, to see whether everything works |
+| `--epochs 50` | another number of epochs |
+
+The folder `gan-results` then holds `report.html` (times, curves and images of all types on one page), `gan.csv`, the images of every epoch,
+a log and a description of the computer. `gan-results.tar.gz` is the same in one file. The states for going on are in `gan-states`.
+
+You need git, a C++ compiler, make, curl and unzip, and 9 GB of free space with a card of NVIDIA. Nothing is installed and sudo is not needed:
+missing parts (LibTorch, CMake, on Arch Linux also NVIDIA's OpenCL driver) go to this folder.
+
+## Build it for other experiments
+
+```bash
+bash build.sh --libtorch
+```
+
+This ends with `posit-tune`. Without `--libtorch` there are only the networks in posits. `--libtorch cpu`, `cuda` or `rocm` chooses the version
+of LibTorch; the one for ROCm has not been tried yet.
+
+Posits use a graphics card as soon as there is an OpenCL driver: `opencl-nvidia` (Arch), and for AMD `rocm-opencl-icd` (Ubuntu),
+`rocm-opencl-runtime` (Arch) or `rocm-opencl` (Fedora). With AMD the user has to be in the groups `render` and `video`. `clinfo -l`
+must show the card.
+
+## How the fastest settings are found
+
+1. **`posit-tune`** measures once, for 10 to 40 seconds: how many threads are worth it, whether there is a useful card, and which settings
+   make it fastest. The result is in `build/posit-tune.txt`. If the processor, the card or the driver changes, the programs measure
+   again on their own. By hand: `bash build.sh --tune`. The computer should have nothing else to do meanwhile, otherwise
+   `posit-tune` prints a warning.
+2. **Every layer** tries both ways during the training and takes the faster one. So a large convolution may run on the card and a small
+   layer next to it on the processor.
+
+The results do not depend on this: card and processor compute the same bits. This is compared whenever a layer tries both, and a card
+that differs is not used any more. No approximations are switched on.
+
+| Variable | Effect |
+|---|---|
+| `POSIT_USE=cpu` or `gpu` | only the processor, or everything on the card |
+| `POSIT_THREADS=8` | a fixed number of threads |
+| `POSIT_REPORT=1` | shows both times of every layer at the end |
+| `FLOAT_USE=cpu` or `gpu` | the same choice for the GAN in floats |
+
+## Compare networks
+
+```bash
+build/compare classify float32 posit16_2 posit8_2 --epochs 10
+```
+
+Networks: `classify` (a small CNN), `fc` and `conv` (denoising autoencoders). Types: `float32`, `bfloat16`, `float16`, `posit16_1`, `posit16_2`,
+`posit8_1`, `posit8_2`, and the 8 bit types with `_ls`, which adds loss scaling. `--fashion` takes FashionMNIST. All types begin with the same
+weights and see the same images in the same order. With 8 bits the optimizer and the loss use 16 bits. `bfloat16` and `float16` are very
+slow on most processors for PCs, because LibTorch has no fast code for them there; those times say nothing about the format.
+Results: `results/results.csv` and `results/images/`.
+
+## The GAN in detail
+
+```bash
+build/gan float32 posit16_2 --epochs 20
+```
+
+The network of [GAN_using_MNIST_dataset.ipynb](https://github.com/ashinbabu/GAN_MNIST): a generator with 256 and 128 channels, a
+discriminator with 128 and 256, batches of 64, Adam with a learning rate of 0.0002. `--channels 32` makes it smaller, and `--resume` goes on after the
+last complete epoch. After every epoch the program writes 64 images, always from the same noise, and a line in `results/gan.csv`.
+
+Differences from the notebook:
+
+- `beta1` of Adam is 0.5 instead of 0.9. With 0.9 the discriminator won at once in `float32` on the processor, with all four seeds that were
+  tried. `--beta1 0.9` takes the value of the notebook.
+- Sigmoid and cross entropy are one step. Mathematically that is the same, but with 8 bits the sigmoid alone rounds to
+  exactly 0 or 1 and the gradient is lost.
+- `tanh` at the output gives the nearest posit. The layer of PositNN gives 0 for small values (`--layer-tanh` takes it anyway).
+
+How the types are used:
+
+| Type | Weights, forward, backward | Adam | Loss and its gradient |
+|---|---|---|---|
+| `float32` | float32 | float32 | float32 |
+| `bfloat16` | bfloat16 | bfloat16 | float32 |
+| `float16` | float16, scaled gradients | float32, with weights of its own | float32 |
+| `posit16_2` | posit<16,2> | posit<16,2> | posit<16,2> |
+| `posit8_2` | posit<8,2> | posit<16,2>, with weights of its own | posit<8,2> |
+
+`float16` cannot do it alone, because the numbers of Adam are too small for it. This is the usual mixed precision.
+
+The losses of a GAN say little about its images. So a classifier in `float32` judges them as well: `distance` is the Fréchet distance to
+the test images (like FID, but with a network of its own, so do not compare it with values of FID; smaller is better), `sure` is how certain
+the classifier is on average, and `kinds` tells how many digits occur (10: all equally often).
+
+Times on a laptop (i7-13700H, Iris Xe) in full size, measured over 30 to 40 batches; an epoch has 938:
+
+| Type | per batch | 100 epochs, extrapolated |
+|---|---|---|
+| `float32` (LibTorch, processor) | 140 ms | 3.7 h |
+| `posit8_2` | 192 ms | 5.0 h |
+| `posit16_2` | 264 ms | 6.9 h |
+
+One page with all types of a run (`--name` tells the runs apart):
+
+```bash
+python3 tools/gan_report.py run
+```
+
+## Add a network
+
+1. Write `nets/<name>.hpp` with `forward` and `backward`, as in `nets/conv.hpp`. The class has the name of the file with a capital letter.
+2. Add the name to `NETS` in `CMakeLists.txt`.
+3. To compare it with floats, add the same network to `src/run_float.cpp`.
+
+Processor and graphics card need no attention. More posit types: `cmake -B build -DFORMATS="8,2;16,2;32,2"`.
+
+## Test
+
+```bash
+cmake --build build --target test-layers && build/test-layers 200 1
+```
+
+compares random layers on the card and on the processor bit by bit.

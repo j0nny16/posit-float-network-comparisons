@@ -1,0 +1,14 @@
+[submodule "libs/fastposit"]
+	path = libs/fastposit
+	url = https://github.com/j0nny16/fastposit.git
+	shallow = true
+	branch = main
+[submodule "libs/posit-neuralnet"]
+	path = libs/posit-neuralnet
+	url = https://github.com/j0nny16/posit-neuralnet.git
+	shallow = true
+	branch = fast-posit
+[submodule "libs/posit-gpu"]
+	path = libs/posit-gpu
+	url = https://github.com/j0nny16/posit-gpu.git
+	shallow = true
