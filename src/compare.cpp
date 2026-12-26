@@ -4,7 +4,8 @@
 //           [--loss-scale x] [--seed 42] [--fashion]
 //
 // Types: posit8_2, posit16_1, ... as built (see FORMATS in CMakeLists.txt); posit8_2_ls with the loss scale of the
-// thesis; float32, bfloat16 and float16 if LibTorch was there. All see the same start values, images and noise
+// thesis; float32, bfloat16 and float16 if LibTorch was there; emu_mxfp4 and others, see run_rounded.cpp, if PositNN
+// has them. All see the same start values, images and noise
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -20,6 +21,7 @@
 #include "runs.inc"
 #undef RUN
 std::unique_ptr<Trainer> make_float(const Options&);
+std::unique_ptr<Trainer> make_rounded(const Options&);
 
 namespace {
 struct Known { std::string net, type; std::unique_ptr<Trainer> (*make)(const Options&); };
@@ -35,6 +37,14 @@ const std::vector<Known>& known() {
 #endif
 	};
 	return all;
+}
+const Known* find(const std::string& net, const std::string& type) {
+	for (const Known& k : known()) if (k.net == net && k.type == type) return &k;
+#ifdef WITH_ROUNDED
+	static const std::vector<Known> rounded = { { "classify", "emu_", make_rounded }, { "fc", "emu_", make_rounded }, { "conv", "emu_", make_rounded } };
+	if (type.rfind("emu_", 0) == 0) for (const Known& k : rounded) if (k.net == net) return &k;
+#endif
+	return nullptr;
 }
 int usage() {
 	std::printf("compare <net> <type> [<type> ...] [--epochs 10] [--batches 0] [--batch 128] [--rate 0.001] [--noise 0.3] [--loss-scale x] [--seed 42] [--fashion]\nIn this program:");
@@ -145,8 +155,7 @@ int main(int argc, char** argv) {
 		mine.type = type;
 		const bool scaled = type.size() > 3 && type.compare(type.size() - 3, 3, "_ls") == 0;
 		const std::string plain = scaled ? type.substr(0, type.size() - 3) : type;
-		const Known* found = nullptr;
-		for (const Known& k : known()) if (k.net == o.net && k.type == plain) found = &k;
+		const Known* const found = find(o.net, plain);
 		if (found == nullptr) { std::fprintf(stderr, "There is no %s for %s here\n", type.c_str(), o.net.c_str()); return usage(); }
 		if (scaled && !scale_given) {
 			mine.loss_scale = plain.rfind("posit8_", 0) == 0 ? loss_scale_of(o.net, o.dataset, unsigned(std::atoi(plain.c_str() + 7))) : 0;
