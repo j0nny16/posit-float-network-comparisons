@@ -79,6 +79,29 @@ weights and see the same images in the same order. With 8 bits the optimizer and
 slow on most processors for PCs, because LibTorch has no fast code for them there; those times say nothing about the format.
 Results: `results/results.csv` and `results/images/`.
 
+## MX, NVFP4 and narrow posits
+
+With the branch `block-formats` of PositNN (`cmake -DPOSITNN=<folder>`), `compare` also takes types that begin with `emu_`. They compute in
+`float32` and round the operands of all matrix products and convolutions, forward and backward, to another format. Sums, biases, activation
+functions, the loss, the optimizer and the weights it keeps stay in `float32`, as in the papers on MX and NVFP4. All formats go through the same
+code, so the results can be compared. The times say nothing about the formats.
+
+```bash
+build/compare classify emu_float32 emu_mxfp4 emu_nvfp4+random emu_posit8_1t emu_posit4_0n-posit8_1t-posit8_1t --epochs 3
+```
+
+| Type | Meaning |
+|---|---|
+| `emu_mxfp8`, `mxfp6`, `mxfp4`, `nvfp4` | elements E4M3, E3M2, E2M1, E2M1 with their block scales. `mxfp8e5` and `mxfp6e2` take E5M2 and E2M3 |
+| `emu_posit8_1` | posit<8,1> without scales; `t` adds a scale for the tensor, `m` scales as MX has them, `n` as NVFP4; a `z` at the end lets tiny numbers become 0 |
+| `emu_a-b-c` | different formats for weights, activations and gradients |
+| `+forward` | only the forward pass is rounded |
+| `+random` | gradients are rounded up or down at random |
+| `+ends` | the first and the last layer stay in `float32` |
+
+`POSIT_REPORT=1` prints how many bits a number took on average, scales included. Blocks run in the direction of the sums. A block of a layer
+with one input channel holds a single number, so `conv` needs more bits than the format has.
+
 ## The GAN in detail
 
 ```bash
