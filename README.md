@@ -142,3 +142,7 @@ cmake --build build --target test-layers && build/test-layers 200 1
 ```
 
 compares random layers on the card and on the processor bit by bit.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The libraries in `libs/` have licenses of their own.
