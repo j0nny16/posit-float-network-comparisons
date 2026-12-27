@@ -12,6 +12,8 @@
 //     backward    derivatives of the loss on their way back, and the weights they are multiplied with
 //     gradient    the products of both that give the gradients of the weights
 //     optimizer   the weights that are kept, their gradients, the loss, and all vectors of the optimizer
+// With wide ends the first and the last layer compute in the format of the optimizer in all roles: a coordinate with few bits
+// would move the points themselves.
 // Values that change their role are rounded to its format. The gradients are divided by the number of points at the end, in
 // the format of the optimizer.
 #include <array>
@@ -52,6 +54,7 @@ struct Shape {
 	Activation activation = Activation::tanh;
 	std::size_t inputs = 2, width = 32, hidden = 3;                     // hidden: layers with an activation behind them
 	double first_omega = 1, omega = 1;                                  // of the sine
+	bool wide_ends = false;
 };
 
 class Network {
@@ -68,6 +71,7 @@ public:
 		states.resize(layers.size());
 	}
 	std::size_t size() const { return size_; }
+	const Numbers& input_format() const { return format(0, roles.forward); }
 
 	// The start of a sine network is that of Sitzmann et al. 2020, that of a tanh network the one of Glorot and Bengio
 	std::vector<double> start(unsigned seed) const {
@@ -84,16 +88,17 @@ public:
 		return w;
 	}
 
-	// input: [rows][inputs] in the format of the forward role. The result stays valid until the next call
+	// input: [rows][inputs] in input_format(). The result stays valid until the next call
 	const Array& forward(const Rows& rows, const Array& input, const Array& weight, bool keep = true) {
-		const Numbers& F = *roles.forward;
-		const Array& w = as(weight, F, forward_weight);
 		const std::size_t n = rows.count(), derived = n - rows.points;
 		if (keep) shown = rows;
 		const Array* x = &input;
 		for (std::size_t l = 0; l < layers.size(); ++l) {
 			const Layer& a = layers[l];
 			State& s = states[l];
+			const Numbers& F = format(l, roles.forward);
+			const Array& w = as(weight, F, forward_weight);
+			x = &as(*x, F, s.converted);
 			s.input = x;
 			s.z.resize(F, n * a.out);
 			F.product({ rows.points, a.out, a.in, a.in, 1, a.in, 1 }, x->at(), w.at(a.weight), w.at(a.bias), s.z.at());
@@ -116,34 +121,39 @@ public:
 
 	// After forward(). delta: the derivatives of the loss by every row of the output, before a division by `by`
 	void backward(const Array& delta, const Array& weight, double by, Array& gradient) {
-		const Numbers &B = *roles.backward, &G = *roles.gradient, &O = *roles.optimizer;
-		const Array& w = as(weight, B, backward_weight);
+		const Numbers& O = *roles.optimizer;
 		const Rows& rows = shown;
 		const std::size_t n = rows.count();
 		gradient.resize(O, size_);
-		Array d = as(delta, B, space), sums(G, size_);
+		Array d = delta;
 		for (std::size_t l = layers.size(); l-- > 0;) {
 			const Layer& a = layers[l];
+			const Numbers &B = format(l, roles.backward), &G = format(l, roles.gradient);
+			if (&d.type() != &B) d = Array(as(d, B, space));
 			const Array &dg = as(d, G, delta_space), &xg = as(*states[l].input, G, input_space);
-			G.product({ a.out, a.in, n, 1, a.out, 1, a.in }, dg.at(), xg.at(), nullptr, sums.at(a.weight));
-			G.column_sums(rows.points, a.out, dg.at(), sums.at(a.bias));
+			sums.resize(G, (a.in + 1) * a.out);
+			G.product({ a.out, a.in, n, 1, a.out, 1, a.in }, dg.at(), xg.at(), nullptr, sums.at());
+			G.column_sums(rows.points, a.out, dg.at(), sums.at(a.in * a.out));
+			convert(sums.size(), G, sums.at(), O, gradient.at(a.weight));
 			if (l == 0) break;
+			const Array& w = as(weight, B, backward_weight);
 			Array below(B, n * a.in);
 			B.product({ n, a.in, a.out, a.out, 1, 1, a.in }, d.at(), w.at(a.weight), nullptr, below.at());
 			const State& s = states[l - 1];
-			const Array& first = as(s.first, B, first_space);
-			B.back(rows.points * a.in, first.at(), below.at());
+			const Numbers& A = format(l - 1, roles.backward);           // the activation belongs to the layer below
+			if (&A != &B) below = Array(as(below, A, space));
+			const Array& first = as(s.first, A, first_space);
+			A.back(rows.points * a.in, first.at(), below.at());
 			if (n > rows.points) {
-				const Array &second = as(s.second, B, second_space), &third = as(s.third, B, third_space), &z = as(s.z, B, z_space);
+				const Array &second = as(s.second, A, second_space), &third = as(s.third, A, third_space), &z = as(s.z, A, z_space);
 				for (int c = 0; c < 2; ++c) if (rows.order[std::size_t(c)]) {
 					const std::size_t one = rows.first(c, 1) * a.in, two = one + rows.inner * a.in;
 					const bool both = rows.order[std::size_t(c)] == 2;
-					B.back_derived(rows.inner * a.in, first.at(), second.at(), third.at(), z.at(one), both ? z.at(two) : nullptr, below.at(), below.at(one), both ? below.at(two) : nullptr);
+					A.back_derived(rows.inner * a.in, first.at(), second.at(), third.at(), z.at(one), both ? z.at(two) : nullptr, below.at(), below.at(one), both ? below.at(two) : nullptr);
 				}
 			}
 			d = std::move(below);
 		}
-		convert(size_, G, sums.at(), O, gradient.at());
 		O.divide(size_, gradient.at(), by, gradient.at());
 	}
 
@@ -152,10 +162,11 @@ public:
 
 private:
 	struct Layer { std::size_t in, out, weight, bias; };                // the places of its parameters
-	struct State { const Array* input = nullptr; Array z, y, first, second, third; };
+	struct State { const Array* input = nullptr; Array converted, z, y, first, second, third; };
+	const Numbers& format(std::size_t layer, const Numbers* role) const { return shape.wide_ends && (layer == 0 || layer + 1 == layers.size()) ? *roles.optimizer : *role; }
 	std::size_t size_ = 0;
 	std::vector<Layer> layers;
 	std::vector<State> states;
 	Rows shown;
-	Array forward_weight, backward_weight, space, delta_space, input_space, first_space, second_space, third_space, z_space;
+	Array forward_weight, backward_weight, sums, space, delta_space, input_space, first_space, second_space, third_space, z_space;
 };

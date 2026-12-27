@@ -133,7 +133,7 @@ public:
 	double loss(Network& net, const Array& weight, Array& gradient) {
 		const Numbers& O = *net.roles.optimizer;
 		if (!ready) {
-			points = Array(*net.roles.forward, input.size());
+			points = Array(net.input_format(), input.size());
 			points.assign(input);
 			for (const Fixed& k : known) { targets.emplace_back(O, k.target.size()); targets.back().assign(k.target); }
 			ready = true;
@@ -172,7 +172,7 @@ public:
 	// What the network makes of the places where it is judged, and how good that is: for a picture the ratio of signal and
 	// noise in dB, for an equation the error relative to the solution, both of root mean squares
 	double judge(Network& net, const Array& weight, std::vector<double>& seen_values) {
-		Array places(*net.roles.forward, seen.size());
+		Array places(net.input_format(), seen.size());
 		places.assign(seen);
 		Rows r;
 		r.points = seen.size() / 2;

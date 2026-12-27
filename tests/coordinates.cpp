@@ -208,7 +208,7 @@ template<class T> static void against_single_posits(const std::string& name) {
 		Problem p(options(c.problem));
 		const Roles r = Roles::parse(name + "-" + name + "-" + name + "-" + name);
 		Network net(r, c.shape);
-		Array w(*r.optimizer, net.size()), x(*r.forward, p.input.size()), delta(*r.backward, p.rows.count()), g;
+		Array w(*r.optimizer, net.size()), x(net.input_format(), p.input.size()), delta(*r.backward, p.rows.count()), g;
 		w.assign(net.start(5)); x.assign(p.input);
 		const auto single = [](const Array& a) { std::vector<T> v; for (const double d : a.values()) v.emplace_back(d); return v; };
 		Naive<T> naive{ c.shape, p.rows, {}, {}, {}, {}, {}, {}, {}, {} };
@@ -221,6 +221,26 @@ template<class T> static void against_single_posits(const std::string& name) {
 		same(g.values(), naive.backward(single(w), single(delta), T(81)));
 	}
 	check(differ == 0, name + ": " + std::to_string(all) + " outputs and gradients as with single posits and a quire, " + std::to_string(differ) + " differ");
+}
+
+// Wide ends: with the format of the optimizer everywhere nothing changes, otherwise the gradients come closer to the right ones
+static void wide_ends() {
+	const auto gradient = [](const std::string& roles, bool wide, const std::vector<double>& start) {
+		Shape shape;
+		shape.wide_ends = wide;
+		Problem p(options("heat"));
+		Network net(Roles::parse(roles), shape);
+		Array w(*net.roles.optimizer, net.size()), g;
+		w.assign(start.empty() ? net.start(5) : start);
+		p.loss(net, w, g);
+		return g.values();
+	};
+	const std::vector<double> right = gradient("float64", false, {});
+	check(gradient("posit16_1", true, {}) == gradient("posit16_1", false, {}), "wide ends change nothing when all roles have one format");
+	const double narrow = distance(gradient("posit8_1", false, {}), right), wide = distance(gradient("posit8_1", true, {}), right);
+	char text[120];
+	std::snprintf(text, sizeof text, "wide ends of posit8_1: gradients differ from float64 by %.1e instead of %.1e", wide, narrow);
+	check(wide < narrow, text);
 }
 
 static void every_format() {
@@ -268,6 +288,7 @@ int main() {
 	against_single_posits<sw::universal::posit<12, 1>>("posit12_1");
 	against_single_posits<sw::universal::posit<16, 1>>("posit16_1");
 	against_single_posits<sw::universal::posit<32, 2>>("posit32_2");
+	wide_ends();
 	every_format();
 	std::printf(failed ? "%d FAILED\n" : "all good\n", failed);
 	return failed != 0;

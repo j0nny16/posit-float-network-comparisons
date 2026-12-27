@@ -7,6 +7,7 @@
 //   --points n        per side of the grid of points                                  64 for a picture, otherwise 51
 //   --width n --layers n   of the hidden layers                                       64 and 3, otherwise 32 and 3
 //   --sine --tanh     the activation                                                  sine for a picture, otherwise tanh
+//   --wide-ends       the first and the last layer compute in the format of the optimizer
 //   --omega x         factor in the sine                                              30 for a picture, otherwise 1
 //   --adam n --rate x --lbfgs n     steps of Adam, then of L-BFGS                     1000 0.001 0, otherwise 0 0.001 2000
 //                     the rate of Adam falls to a hundredth of x, along a cosine
@@ -63,9 +64,9 @@ int run(const Options& o, const std::string& type) {
 	std::ostringstream text;
 	text.precision(17);
 	text << "problem=" << problem.name << " points=" << problem.edge << " coefficient=" << o.problem.coefficient << " border=" << o.problem.border << " picture=" << (o.problem.picture.empty() ? "none" : fs::path(o.problem.picture).filename().string())
-		<< " activation=" << (o.shape.activation == Activation::sine ? "sine" : "tanh") << " omega=" << o.shape.omega << " width=" << o.shape.width << " layers=" << o.shape.hidden << " adam=" << o.adam << " rate=" << o.rate << " lbfgs=" << o.lbfgs << " seed=" << o.seed << " roles=" << roles.name();
+		<< " activation=" << (o.shape.activation == Activation::sine ? "sine" : "tanh") << (o.shape.wide_ends ? " ends=wide" : "") << " omega=" << o.shape.omega << " width=" << o.shape.width << " layers=" << o.shape.hidden << " adam=" << o.adam << " rate=" << o.rate << " lbfgs=" << o.lbfgs << " seed=" << o.seed << " roles=" << roles.name();
 	const std::string configuration = text.str();
-	const std::string id = (o.name.empty() ? "" : o.name + "_") + problem.name + "_" + type + "_" + std::to_string(o.shape.width) + "x" + std::to_string(o.shape.hidden) + "_" + std::to_string(o.seed);
+	const std::string id = (o.name.empty() ? "" : o.name + "_") + problem.name + "_" + type + (o.shape.wide_ends ? "_ends_" : "_") + std::to_string(o.shape.width) + "x" + std::to_string(o.shape.hidden) + "_" + std::to_string(o.seed);
 	const fs::path folder = o.output, table = folder / (id + ".csv"), state = folder / (id + ".state");
 	fs::create_directories(folder);
 
@@ -182,6 +183,7 @@ int main(int argc, char** argv) try {
 	for (std::size_t i = 1; i < a.size(); ++i) {
 		const std::string& s = a[i];
 		if (!s.starts_with("--")) { types.push_back(s); continue; }
+		if (s == "--wide-ends") { o.shape.wide_ends = true; continue; }
 		if (s == "--sine") { o.shape.activation = Activation::sine; continue; }
 		if (s == "--tanh") { o.shape.activation = Activation::tanh; continue; }
 		if (++i == a.size()) throw std::invalid_argument(s + " needs a value");
