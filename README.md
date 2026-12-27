@@ -2,7 +2,7 @@
 
 Trains the same neural networks in posits and in floats and compares the results and the times. It uses
 [fastposit](https://github.com/j0nny16/fastposit) (the posit library),
-[posit-neuralnet](https://github.com/j0nny16/posit-neuralnet/tree/fast-posit) (PositNN) and
+[posit-neuralnet](https://github.com/j0nny16/posit-neuralnet) (PositNN) and
 [posit-gpu](https://github.com/j0nny16/posit-gpu) (matrix products on graphics cards), and adapts itself to the computer it is built on.
 
 Most of the code was written by Claude (Anthropic), supervised by j0nny16.
@@ -81,7 +81,7 @@ Results: `results/results.csv` and `results/images/`.
 
 ## MX, NVFP4 and narrow posits
 
-With the branch `block-formats` of PositNN (`cmake -DPOSITNN=<folder>`), `compare` also takes types that begin with `emu_`. They compute in
+`compare` also takes types that begin with `emu_`. They compute in
 `float32` and round the operands of all matrix products and convolutions, forward and backward, to another format. Sums, biases, activation
 functions, the loss, the optimizer and the weights it keeps stay in `float32`, as in the papers on MX and NVFP4. All formats go through the same
 code, so the results can be compared. The times say nothing about the formats.
@@ -118,7 +118,7 @@ Differences from the notebook:
   tried. `--beta1 0.9` takes the value of the notebook.
 - Sigmoid and cross entropy are one step. Mathematically that is the same, but with 8 bits the sigmoid alone rounds to
   exactly 0 or 1 and the gradient is lost.
-- `tanh` at the output gives the nearest posit. The layer of PositNN gives 0 for small values (`--layer-tanh` takes it anyway).
+- `tanh` at the output gives the nearest posit, as the layer of PositNN does since December 2026. Before, it gave 0 for small values.
 
 How the types are used:
 

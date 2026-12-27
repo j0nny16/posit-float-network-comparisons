@@ -100,7 +100,7 @@ foreach(net ${NETS})
 endforeach()
 file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/generated/runs.inc CONTENT "${runs}")
 
-# Networks with rounded operands, if this PositNN has them (its branch block-formats)
+# Networks with rounded operands, if this PositNN has them
 if(EXISTS ${POSITNN}/include/positnn/rounded/layers.hpp)
 	add_library(run_rounded OBJECT src/run_rounded.cpp)
 	target_compile_options(run_rounded PRIVATE -O3)

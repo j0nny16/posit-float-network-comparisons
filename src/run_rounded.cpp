@@ -1,5 +1,5 @@
 // run_rounded.cpp: the same networks in float32, with the operands of all matrix products rounded to MX, NVFP4 or posits.
-// Needs the branch block-formats of PositNN (positnn/rounded). This emulates formats, so its times say nothing about them.
+// Needs positnn/rounded of PositNN. This emulates formats, so its times say nothing about them.
 //
 // Types: emu_<weights>-<activations>-<gradients>, or emu_<one format for all>, with the names of rounded/formats.hpp,
 // and then any of

@@ -7,7 +7,7 @@
 	path = libs/posit-neuralnet
 	url = https://github.com/j0nny16/posit-neuralnet.git
 	shallow = true
-	branch = fast-posit
+	branch = main
 [submodule "libs/posit-gpu"]
 	path = libs/posit-gpu
 	url = https://github.com/j0nny16/posit-gpu.git
