@@ -30,7 +30,7 @@ public:
 			return double(loss.template item<float>());
 		};
 		if constexpr (classifies) return step(cross_entropy_loss<F, B, Label, L>(output, labels(b), Reduction::Mean));
-		else return step(mse_loss<F, F, L>(output, like(b.wanted, output), Reduction::Mean));
+		else return step(mse_loss<F, B, L>(output, like(b.wanted, output), Reduction::Mean));
 	}
 
 	Tested test(const Batch& b) override {
@@ -43,7 +43,7 @@ public:
 			const auto found = output.template argmax<Label>(1);
 			for (std::size_t i = 0; i < b.size(); ++i) r.correct += found[i] == wanted[i];
 		}
-		else r.loss = double(mse_loss<F, F, L>(output, like(b.wanted, output), Reduction::Sum).template item<float>());
+		else r.loss = double(mse_loss<F, B, L>(output, like(b.wanted, output), Reduction::Sum).template item<float>());
 		r.output.resize(output.size());
 		for (std::size_t i = 0; i < output.size(); ++i) r.output[i] = float(output[i]);
 		return r;

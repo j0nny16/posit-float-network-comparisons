@@ -79,6 +79,26 @@ weights and see the same images in the same order. With 8 bits the optimizer and
 slow on most processors for PCs, because LibTorch has no fast code for them there; those times say nothing about the format.
 Results: `results/results.csv` and `results/images/`.
 
+A format for every role: with `cmake -B build -DFORMATS="16,1;8,1,10,1,12,1"` there is also `posit8_1-posit10_1-posit12_1`, for forward, backward
+and gradient. The optimizer and the loss take the widest of the three, and at least 16 bits.
+
+## Many runs, also on computers that may be taken away
+
+`tools/queue.sh` runs a list of commands, each on cores of its own, and copies the results away. After an interruption the same call goes on,
+also on another computer. On spot instances of EC2 it notices that they are about to end.
+
+```bash
+cat > jobs.txt <<'END'
+build/coordinates image posit12_1 --output "$RESULTS/siren"
+@8 tools/once.sh "$RESULTS/fc_posit8_1_11.txt" build/compare fc posit8_1 --seed 11
+END
+RESULTS=$PWD/results/first tools/queue.sh jobs.txt
+python3 tools/compare_table.py results/first/fc_*.txt
+```
+
+`@8` gives a command 8 cores instead of 4. `build/coordinates` saves its state by itself; `tools/once.sh` makes any other program fit for the
+queue: it runs again from its beginning if it was stopped, and never again once it was successful.
+
 ## MX, NVFP4 and narrow posits
 
 `compare` also takes types that begin with `emu_`. They compute in
@@ -173,8 +193,7 @@ python3 tools/coordinates_table.py results/coordinates/*.csv       # means over 
 - `--wide-ends` keeps the first and the last layer in the format of the optimizer. Without it, formats of few bits also round the coordinates.
 - `--scale 32` moves this factor from the `omega` of the sine to the weights of the hidden layers. With floats that changes no bit, but it
   brings weights and sums close to 1, where posits are most precise.
-- A run can be stopped or killed at any time. The same command goes on, with the same bits. `tools/queue.sh` does that for a list of
-  commands on computers that may be taken away.
+- A run can be stopped or killed at any time. The same command goes on, with the same bits.
 - All options are at the top of [coordinates.cpp](src/coordinates/coordinates.cpp), the problems in [problems.hpp](src/coordinates/problems.hpp).
 
 ## Add a network

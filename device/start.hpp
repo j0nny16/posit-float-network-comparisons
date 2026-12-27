@@ -64,7 +64,9 @@ template<class... Posits> Session& start() {
 	};
 	std::optional<cl::Candidate> card;
 	const auto known = [&] { return read(t, file) && (use == "cpu" || t.card.empty() || (card = card_is_there())); };
-	if (!known()) {
+	const char* const threads = std::getenv("POSIT_THREADS");
+	if (threads && use == "cpu") t.threads = 1;              // nothing is left to find out
+	else if (!known()) {
 		std::printf("No settings for this computer yet, posit-tune looks for the fastest ones\n");
 		std::fflush(stdout);
 		if (std::system(("\"" + std::string(POSIT_TUNE_PROGRAM) + "\"").c_str()) != 0 || !known()) {
@@ -73,7 +75,7 @@ template<class... Posits> Session& start() {
 			t.threads = processors();
 		}
 	}
-	if (const char* const n = std::getenv("POSIT_THREADS")) t.threads = unsigned(std::max(std::atoi(n), 1));
+	if (threads) t.threads = unsigned(std::max(std::atoi(threads), 1));
 	set_parallel_threads(t.threads);
 	session.tuning = t;
 	bool with_card = false;

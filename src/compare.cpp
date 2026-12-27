@@ -3,7 +3,8 @@
 //   compare <classify|fc|conv> <type> [<type> ...] [--epochs 10] [--batches 0] [--batch 128] [--rate 0.001] [--noise 0.3]
 //           [--loss-scale x] [--seed 42] [--fashion]
 //
-// Types: posit8_2, posit16_1, ... as built (see FORMATS in CMakeLists.txt); posit8_2_ls with the loss scale of the
+// Types: posit8_2, posit16_1, ... as built (see FORMATS in CMakeLists.txt), also posit8_1-posit10_1-posit12_1 for
+// forward, backward and gradient; posit8_2_ls with the loss scale of the
 // thesis; float32, bfloat16 and float16 if LibTorch was there; emu_mxfp4 and others, see run_rounded.cpp, if PositNN
 // has them. All see the same start values, images and noise
 #include <chrono>
@@ -17,7 +18,7 @@
 #include "scales.hpp"
 #include "trainer.hpp"
 
-#define RUN(net, bits, es) std::unique_ptr<Trainer> make_##net##_##bits##_##es(const Options&);
+#define RUN(net, type, make) std::unique_ptr<Trainer> make(const Options&);
 #include "runs.inc"
 #undef RUN
 std::unique_ptr<Trainer> make_float(const Options&);
@@ -27,7 +28,7 @@ namespace {
 struct Known { std::string net, type; std::unique_ptr<Trainer> (*make)(const Options&); };
 const std::vector<Known>& known() {
 	static const std::vector<Known> all = {
-#define RUN(net, bits, es) { #net, "posit" #bits "_" #es, make_##net##_##bits##_##es },
+#define RUN(net, type, make) { #net, type, make },
 #include "runs.inc"
 #undef RUN
 #ifdef WITH_LIBTORCH

@@ -1,26 +1,40 @@
 #!/usr/bin/env bash
 # queue.sh: runs many commands, several at a time, on a computer that may be taken away at any moment
 #
-#   tools/queue.sh <file>        one command per line, run in the folder of this project. Empty lines and # are skipped
+#   tools/queue.sh <file> [<file> ...]     one command per line, run in the folder of this project. Empty lines and # are skipped
 #
-# The commands have to be programs that skip what is complete, save their state, and return 75 when they were stopped by
-# SIGTERM, like build/coordinates. Then the same call goes on after any interruption, also on another computer that got the
-# results folder of the first one. From the environment:
-#   JOBS=n         commands at a time                                     default 1
-#   THREADS=n      threads of each, passed on as POSIT_THREADS            default: all, shared by the jobs
-#   RESULTS=dir    where the commands write, and this script its log      default results/coordinates
+# "@8 command" gives this one 8 cores. Every command has its cores for itself, and starts as soon as enough are free, in the
+# order of the files. The commands have to skip what is complete, save their state and return 75 when SIGTERM stops them, as
+# build/coordinates does; tools/once.sh makes that of any other program. Then the same call goes on after any interruption, also
+# on another computer that got the results folder of the first one. From the environment:
+#   THREADS=n      cores of a command without @, passed on as POSIT_THREADS and OMP_NUM_THREADS     default 4
+#   CORES=n        cores for all together                                                          default: all that are allowed
+#   RESULTS=dir    where the commands write, and this script queue.log and output.log               default results/queue
 #   SYNC=command   copies the results away: at the start of a wait, every SYNC_EVERY seconds (300), and at the end.
-#                  $RESULTS is known to it. Example: 'aws s3 sync --delete "$RESULTS" s3://<bucket>/<folder>'
+#                  $RESULTS is known to it. Example: 'aws s3 sync "$RESULTS" s3://<bucket>/<folder>'
 #   SPOT=1         asks EC2 every 5 seconds whether this spot instance is about to be taken away, and then stops and copies
+#   GRACE=n        seconds that the commands have to stop, then they are killed                     default 60
 #   SHUTDOWN=1     turns the computer off at the end, also after failures. Not if the last copy failed
+# The graphics card is left alone, unless POSIT_USE says something else.
 #
 # Returns 0 when everything is complete, 75 when it was stopped, 1 when a command failed (see queue.log) or was not copied
 set -u
-[ -r "${1:-}" ] || { sed -n '2,20p' "$0"; exit 2; }
-jobs_file=$(readlink -f "$1")
-cd "$(dirname "$(readlink -f "$0")")/.." || exit 2
-JOBS=${JOBS:-1}; export POSIT_THREADS=${THREADS:-$(( ($(nproc) + JOBS - 1) / JOBS ))} OMP_NUM_THREADS=1
-export RESULTS=${RESULTS:-$PWD/results/coordinates}; mkdir -p "$RESULTS"; log=$RESULTS/queue.log
+[ $# -gt 0 ] || { sed -n '2,21p' "$0"; exit 2; }
+lines=()
+for file in "$@"; do
+	[ -r "$file" ] || { echo "cannot read $file" >&2; exit 2; }
+	while IFS= read -r line || [ -n "$line" ]; do [[ $line =~ ^[[:space:]]*(#|$) ]] || lines+=("$line"); done < "$file"
+done
+here=$(dirname "$(readlink -f "$0")")
+RESULTS=$(readlink -m "${RESULTS:-$here/../results/queue}"); export RESULTS
+cd "$here/.." || exit 2
+mkdir -p "$RESULTS"; log=$RESULTS/queue.log
+export POSIT_USE=${POSIT_USE:-cpu}
+free=()                                                  # the numbers of the cores that nobody uses
+IFS=, read -ra ranges <<< "$(awk '/^Cpus_allowed_list/ { print $2 }' /proc/self/status)"
+for range in "${ranges[@]}"; do for ((core = ${range%-*}; core <= ${range#*-}; core++)); do free+=("$core"); done; done
+free=("${free[@]:0:${CORES:-${#free[@]}}}")
+cores=${#free[@]}
 say() { echo "$(date '+%F %T') $*" | tee -a "$log"; }
 copy() {
 	[ -n "${SYNC:-}" ] || return 0
@@ -29,43 +43,61 @@ copy() {
 }
 taken_away() {
 	[ "${SPOT:-0}" = 1 ] || return 1
-	local at=http://169.254.169.254/latest token
+	local at=${METADATA:-http://169.254.169.254}/latest token
 	token=$(curl -sf -m 2 -X PUT "$at/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 60") || return 1
 	curl -sf -m 2 -o /dev/null -H "X-aws-ec2-metadata-token: $token" "$at/meta-data/spot/instance-action"
 }
-stopping=0 failed=0
-declare -A running=()
-stop() { [ $stopping = 1 ] && return; stopping=1; say "stopping: $1"; [ ${#running[@]} = 0 ] || kill -TERM "${!running[@]}" 2>> /dev/null; }
+stopping=0 failed=0 ended=0 stopped_at=0
+declare -A running=() uses=() since=()
+stop() {
+	[ $stopping = 1 ] && return
+	stopping=1 stopped_at=$SECONDS; say "stopping: $1"
+	[ ${#running[@]} = 0 ] || kill -TERM "${!running[@]}" 2> /dev/null
+}
 trap 'stop "asked to"' TERM INT
 collect() {                                              # those that have ended
 	local id result
 	for id in "${!running[@]}"; do
 		kill -0 "$id" 2> /dev/null && continue
 		wait "$id"; result=$?
-		if [ $result = 75 ]; then [ $stopping = 1 ] || stop "a command was stopped by something else"
-		elif [ $result != 0 ]; then failed=$((failed + 1)); say "failed ($result): ${running[$id]}"; fi
-		unset "running[$id]"
+		if [ $result = 0 ]; then ended=$((ended + 1)); say "done $ended of ${#lines[@]}, $((SECONDS - since[$id])) s: ${running[$id]}"
+		elif [ $stopping = 1 ]; then :
+		elif [ $result = 75 ]; then stop "a command was stopped by something else"
+		else ended=$((ended + 1)) failed=$((failed + 1)); say "failed ($result): ${running[$id]}"; fi
+		mapfile -t free < <(printf '%s\n' "${free[@]}" ${uses[$id]//,/ } | grep . | sort -n)
+		unset "running[$id]" "uses[$id]" "since[$id]"
 	done
 }
 copied=$SECONDS asked=$SECONDS
 look() {
+	local id
 	collect
 	if [ $((SECONDS - asked)) -ge 5 ]; then asked=$SECONDS; taken_away && stop "this spot instance will be taken away"; fi
-	if [ $((SECONDS - copied)) -ge "${SYNC_EVERY:-300}" ]; then copy; copied=$SECONDS; fi
+	if [ $stopping = 1 ]; then
+		[ $((SECONDS - stopped_at)) -ge "${GRACE:-60}" ] || return 0
+		for id in "${!running[@]}"; do say "killed: ${running[$id]}"; kill -KILL -- "-$id" 2> /dev/null; done
+		sleep 0.5
+	elif [ $((SECONDS - copied)) -ge "${SYNC_EVERY:-300}" ]; then copy; copied=$SECONDS; fi
 }
-say "start: $(grep -cvE '^\s*(#|$)' "$jobs_file") commands, $JOBS at a time with $POSIT_THREADS threads"
-while IFS= read -r line <&3 || [ -n "$line" ]; do
-	[[ $line =~ ^[[:space:]]*(#|$) ]] && continue
-	while [ ${#running[@]} -ge "$JOBS" ]; do look; [ ${#running[@]} -ge "$JOBS" ] && sleep 0.2; done
+say "start: ${#lines[@]} commands on $cores cores"
+for line in "${lines[@]}"; do
+	need=${THREADS:-4} command=$line
+	if [[ $line =~ ^[[:space:]]*@([0-9]+)[[:space:]]+(.*)$ ]]; then need=${BASH_REMATCH[1]} command=${BASH_REMATCH[2]}; fi
+	[ "$need" -ge 1 ] || need=1
+	[ "$need" -le "$cores" ] || need=$cores
+	while look; [ ${#free[@]} -lt "$need" ] && [ $stopping = 0 ]; do sleep 0.2; done
 	[ $stopping = 1 ] && break
-	bash -c "exec $line" >> "$log" 2>&1 3<&- &
-	running[$!]=$line
-done 3< "$jobs_file"
+	mine=$(IFS=,; echo "${free[*]:0:$need}")
+	free=("${free[@]:$need}")
+	# a group of its own: Ctrl+C reaches only this script, which tells the others, and a kill leaves nothing behind
+	POSIT_THREADS=$need OMP_NUM_THREADS=$need setsid taskset -c "$mine" bash -c "exec env $command" >> "$RESULTS/output.log" 2>&1 < /dev/null &
+	running[$!]=$line uses[$!]=$mine since[$!]=$SECONDS
+done
 while [ ${#running[@]} -gt 0 ]; do look; [ ${#running[@]} -gt 0 ] && sleep 0.2; done
 result=0
 [ $failed = 0 ] || result=1
 [ $stopping = 0 ] || result=75
-say "end: $([ $stopping = 1 ] && echo stopped || echo complete), $failed failed"
+say "end: $([ $stopping = 1 ] && echo stopped || echo complete), $ended of ${#lines[@]} ended, $failed failed"
 copy || { [ $result = 0 ] && result=1; exit $result; }
 [ "${SHUTDOWN:-0}" = 1 ] && [ $stopping = 0 ] && sudo shutdown -h now
 exit $result
