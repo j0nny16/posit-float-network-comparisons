@@ -9,6 +9,7 @@
 //   --sine --tanh     the activation                                                  sine for a picture, otherwise tanh
 //   --omega x         factor in the sine                                              30 for a picture, otherwise 1
 //   --adam n --rate x --lbfgs n     steps of Adam, then of L-BFGS                     1000 0.001 0, otherwise 0 0.001 2000
+//                     the rate of Adam falls to a hundredth of x, along a cosine
 //   --coefficient x   a or b of the equation                                          0.1 or 30
 //   --border x        weight of the edges in the loss                                 1
 //   --picture file    a binary PGM instead of the test picture
@@ -130,7 +131,8 @@ int run(const Options& o, const std::string& type) {
 		const bool adam = adam_steps < o.adam;
 		if (adam) {
 			loss = function(weight, gradient);
-			O.adam({ o.rate }, powers, net.size(), gradient.at(), mean.at(), square.at(), weight.at());
+			const double part = 0.5 + 0.5 * std::cos(std::numbers::pi * double(adam_steps) / double(o.adam));
+			O.adam({ o.rate * (0.01 + 0.99 * part) }, powers, net.size(), gradient.at(), mean.at(), square.at(), weight.at());
 			++adam_steps;
 		}
 		else { lbfgs.step(weight, function); loss = lbfgs.loss; }

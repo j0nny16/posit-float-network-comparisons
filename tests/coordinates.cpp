@@ -1,6 +1,6 @@
 // coordinates.cpp: checks src/coordinates
 //   - loss and gradients in float64 against those that LibTorch finds by automatic differentiation, for all problems
-//   - L-BFGS against that of LibTorch, step by step
+//   - L-BFGS and Adam against those of LibTorch, step by step
 //   - the network in posits against loops over single posits with a quire, bit for bit
 //   - every format: the same bits for any number of threads, and gradients as close to float64 as its width allows
 #ifdef WITH_LIBTORCH
@@ -100,6 +100,32 @@ static void against_libtorch() {
 		}
 		std::snprintf(text, sizeof text, "%-18s %d steps of L-BFGS as LibTorch: loss %.6g, largest relative difference %.1e", name.c_str(), steps, ours.loss, most);
 		check(most < 1e-6, text);
+	}
+	// Adam with gradients of all sizes. In float32 the two round in another order
+	for (const std::string name : { "float64", "float32" }) {
+		const bool wide = name == "float64";
+		const auto kind = wide ? torch::kFloat64 : torch::kFloat32;
+		const Numbers& O = *Roles::parse(name).optimizer;
+		constexpr std::size_t n = 5000;
+		std::vector<double> w(n), g(n);
+		for (std::size_t i = 0; i < n; ++i) w[i] = std::sin(double(i));
+		Array weight(O, n), mean(O, n), square(O, n), gradient(O, n);
+		weight.assign(w);
+		Tensor theirs = torch::tensor(w, torch::kFloat64).to(kind).set_requires_grad(true);
+		torch::optim::Adam adam({ theirs }, torch::optim::AdamOptions(0.003));
+		double powers[2] = { 1, 1 };
+		for (int t = 0; t < 50; ++t) {
+			for (std::size_t i = 0; i < n; ++i) g[i] = std::cos(double(i * std::size_t(t + 1))) * std::exp2(-double(i % 30));
+			gradient.assign(g);
+			O.adam({ 0.003 }, powers, n, gradient.at(), mean.at(), square.at(), weight.at());
+			theirs.mutable_grad() = torch::tensor(g, torch::kFloat64).to(kind);
+			adam.step();
+		}
+		const Tensor t = theirs.detach().to(torch::kFloat64);
+		const double d = distance(weight.values(), std::vector<double>(t.data_ptr<double>(), t.data_ptr<double>() + n));
+		char text[120];
+		std::snprintf(text, sizeof text, "50 steps of Adam as LibTorch in %s: relative difference %.1e", name.c_str(), d);
+		check(d < (wide ? 1e-13 : 3e-6) && (wide || d > 1e-9), text);
 	}
 }
 #endif

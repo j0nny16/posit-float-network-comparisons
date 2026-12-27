@@ -46,8 +46,6 @@ private:
 };
 
 namespace {
-using std::sin; using std::cos; using std::tanh; using std::sqrt;
-
 // c[rows][columns] = addend + a b^T, with sums in Sum. The numbers of a and b are found as Product says. A sum is taken in
 // parts of 256 terms whatever the number of threads is
 template<class Sum, class From, class Row, class Column, class Store>

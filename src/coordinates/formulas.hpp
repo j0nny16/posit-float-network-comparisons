@@ -17,9 +17,14 @@ namespace batch = sw::universal::posit_batch;
 template<class T> struct is_posit : std::false_type {};
 template<unsigned n, unsigned es, class bt> struct is_posit<sw::universal::posit<n, es, bt>> : std::true_type {};
 
-// Floats. Whether a product and a sum are rounded once or twice is up to the compiler, as everywhere with floats
+// Floats. Without these, sqrt() of a float would be the one of C, which makes a double of it. Whether a product and a sum are rounded once or twice is up to the compiler, as everywhere with floats
 template<class T> requires std::is_floating_point_v<T> inline T fma(T a, T b, T c) { return a * b + c; }
 template<class T> requires std::is_floating_point_v<T> inline T fmma(T a, T b, T c, T d) { return a * b + c * d; }
+template<class T> requires std::is_floating_point_v<T> inline T sqrt(T a) { return std::sqrt(a); }
+// The nearest float, as the functions of posits give the nearest posit
+template<class T> requires std::is_floating_point_v<T> inline T sin(T a) { return T(std::sin(double(a))); }
+template<class T> requires std::is_floating_point_v<T> inline T cos(T a) { return T(std::cos(double(a))); }
+template<class T> requires std::is_floating_point_v<T> inline T tanh(T a) { return T(std::tanh(double(a))); }
 
 template<class T, class F, class Results, class... More>
 void transform(std::size_t n, F f, const Results& results, const T* x, const More*... more) {
