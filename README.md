@@ -150,6 +150,29 @@ One page with all types of a run (`--name` tells the runs apart):
 python3 tools/gan_report.py run
 ```
 
+## Networks of coordinates: SIREN and PINN
+
+`build/coordinates` trains networks that take a place and return a value, with one code for all formats:
+
+```bash
+build/coordinates image float32 posit16_1 posit8_1                 # a picture, learned by sine activations (SIREN)
+build/coordinates heat float32 posit32_2 float64                   # the heat equation (PINN). Also: plate, convection
+build/coordinates image posit8_1-posit10_1-posit12_1-posit16_1     # a format for every role
+python3 tools/coordinates_table.py results/coordinates/*.csv       # means over all seeds
+```
+
+- **A format for every role**: forward, backward, gradient and optimizer, chosen when the program starts. One name stands for all of them,
+  with an optimizer in 16 bits for narrower posits and in `float32` for narrower floats. `build/coordinates` alone lists the formats.
+- `float32e` is `float32` with exact sums of products that are rounded once, as posits have them. It tells what the format does from what the
+  exact sums do.
+- Equations need the derivatives of the network by its inputs. They go through the network next to the values, exactly and not by differences
+  ([network.hpp](src/coordinates/network.hpp)). L-BFGS follows the one of PyTorch, but ends only when it finds no lower loss.
+- The layers, the loss and the optimizers compute in the formats of their roles. Only the few numbers that steer the line search of L-BFGS
+  are doubles, as in PyTorch.
+- A run can be stopped or killed at any time. The same command goes on, with the same bits. `tools/queue.sh` does that for a list of
+  commands on computers that may be taken away.
+- All options are at the top of [coordinates.cpp](src/coordinates/coordinates.cpp), the problems in [problems.hpp](src/coordinates/problems.hpp).
+
 ## Add a network
 
 1. Write `nets/<name>.hpp` with `forward` and `backward`, as in `nets/conv.hpp`. The class has the name of the file with a capital letter.

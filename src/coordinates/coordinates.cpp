@@ -75,7 +75,7 @@ int run(const Options& o, const std::string& type) {
 	std::uint64_t adam_steps = 0;
 	double powers[2] = { 1, 1 }, before = 0, loss = 0;
 
-	const std::string head = "# " + configuration + "\nphase,step,evaluations,loss,score,seconds\n";
+	std::string text_of_table = "# " + configuration + "\nphase,step,evaluations,loss,score,seconds\n";
 	if (std::ifstream old(table); old) {
 		std::string first, line, last;
 		std::getline(old, first);
@@ -83,19 +83,23 @@ int run(const Options& o, const std::string& type) {
 		if (first != "# " + configuration) throw std::invalid_argument(table.string() + " belongs to a run with other options. Choose another --name");
 		if (last.starts_with("end")) { std::printf("%s: complete, %s\n", id.c_str(), last.c_str()); return 0; }
 	}
-	std::uint64_t written = head.size();
 	if (std::ifstream in(state, std::ios::binary); in) {
 		std::string first;
 		std::getline(in, first);
 		if (first != configuration) throw std::invalid_argument(state.string() + " belongs to a run with other options");
-		read_value(in, adam_steps); read_value(in, powers); read_value(in, before); read_value(in, loss); read_value(in, written);
+		read_value(in, adam_steps); read_value(in, powers); read_value(in, before); read_value(in, loss);
+		std::uint64_t n = 0;
+		read_value(in, n);
+		if (n > (1u << 28)) throw std::runtime_error(state.string() + " is damaged");
+		text_of_table.resize(n);
+		in.read(text_of_table.data(), std::streamsize(n));
 		read_array(in, O, weight); read_array(in, O, mean); read_array(in, O, square);
 		if (weight.size() != net.size()) throw std::runtime_error(state.string() + " does not fit");
 		lbfgs.read(in);
-		fs::resize_file(table, written);                 // without lines that are newer than the state
 		std::printf("%s: goes on after %llu steps\n", id.c_str(), static_cast<unsigned long long>(adam_steps + lbfgs.steps));
 	}
-	else std::ofstream(table) << head;
+	// the table as it was when the state was saved: the file may be newer, or older if the two were copied one after the other
+	std::ofstream(table) << text_of_table;
 
 	const auto start = std::chrono::steady_clock::now();
 	const auto seconds = [&] { return before + std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
@@ -107,14 +111,16 @@ int run(const Options& o, const std::string& type) {
 		char line[200];
 		std::snprintf(line, sizeof line, "%s,%llu,%llu,%.9g,%.6g,%.1f\n", phase, static_cast<unsigned long long>(adam_steps + lbfgs.steps), static_cast<unsigned long long>(adam_steps + lbfgs.evaluations), loss, score, seconds());
 		lines << line << std::flush;
-		written += std::strlen(line);
+		text_of_table += line;
 	};
 	double saved = seconds();
 	const auto save = [&] {
 		const fs::path part = state.string() + ".new";
 		std::ofstream out(part, std::ios::binary);
 		out << configuration << '\n';
-		write_value(out, adam_steps); write_value(out, powers); write_value(out, seconds()); write_value(out, loss); write_value(out, written);
+		write_value(out, adam_steps); write_value(out, powers); write_value(out, seconds()); write_value(out, loss);
+		write_value(out, std::uint64_t(text_of_table.size()));
+		out << text_of_table;
 		write_array(out, weight); write_array(out, mean); write_array(out, square);
 		lbfgs.write(out);
 		out.close();
