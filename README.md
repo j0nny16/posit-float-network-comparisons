@@ -155,6 +155,7 @@ python3 tools/gan_report.py run
 `build/coordinates` trains networks that take a place and return a value, with one code for all formats:
 
 ```bash
+cmake --build build --target coordinates -j 8
 build/coordinates image float32 posit16_1 posit8_1                 # a picture, learned by sine activations (SIREN)
 build/coordinates heat float32 posit32_2 float64                   # the heat equation (PINN). Also: plate, convection
 build/coordinates image posit8_1-posit10_1-posit12_1-posit16_1     # a format for every role
@@ -169,6 +170,9 @@ python3 tools/coordinates_table.py results/coordinates/*.csv       # means over 
   ([network.hpp](src/coordinates/network.hpp)). L-BFGS follows the one of PyTorch, but ends only when it finds no lower loss.
 - The layers, the loss and the optimizers compute in the formats of their roles. Only the few numbers that steer the line search of L-BFGS
   are doubles, as in PyTorch.
+- `--wide-ends` keeps the first and the last layer in the format of the optimizer. Without it, formats of few bits also round the coordinates.
+- `--scale 32` moves this factor from the `omega` of the sine to the weights of the hidden layers. With floats that changes no bit, but it
+  brings weights and sums close to 1, where posits are most precise.
 - A run can be stopped or killed at any time. The same command goes on, with the same bits. `tools/queue.sh` does that for a list of
   commands on computers that may be taken away.
 - All options are at the top of [coordinates.cpp](src/coordinates/coordinates.cpp), the problems in [problems.hpp](src/coordinates/problems.hpp).
@@ -185,9 +189,11 @@ Processor and graphics card need no attention. More posit types: `cmake -B build
 
 ```bash
 cmake --build build --target test-layers && build/test-layers 200 1
+cmake --build build --target test-coordinates && build/test-coordinates
 ```
 
-compares random layers on the card and on the processor bit by bit.
+The first compares random layers on the card and on the processor bit by bit. The second compares the networks of coordinates with single
+posits and a quire, and their gradients, L-BFGS and Adam with LibTorch if it is there.
 
 ## License
 
