@@ -8,6 +8,7 @@
 //   --width n --layers n   of the hidden layers                                       64 and 3, otherwise 32 and 3
 //   --sine --tanh     the activation                                                  sine for a picture, otherwise tanh
 //   --wide-ends       the first and the last layer compute in the format of the optimizer
+//   --scale x         a power of two that goes from omega to the weights, see network.hpp   1
 //   --omega x         factor in the sine                                              30 for a picture, otherwise 1
 //   --adam n --rate x --lbfgs n     steps of Adam, then of L-BFGS                     1000 0.001 0, otherwise 0 0.001 2000
 //                     the rate of Adam falls to a hundredth of x, along a cosine
@@ -64,9 +65,9 @@ int run(const Options& o, const std::string& type) {
 	std::ostringstream text;
 	text.precision(17);
 	text << "problem=" << problem.name << " points=" << problem.edge << " coefficient=" << o.problem.coefficient << " border=" << o.problem.border << " picture=" << (o.problem.picture.empty() ? "none" : fs::path(o.problem.picture).filename().string())
-		<< " activation=" << (o.shape.activation == Activation::sine ? "sine" : "tanh") << (o.shape.wide_ends ? " ends=wide" : "") << " omega=" << o.shape.omega << " width=" << o.shape.width << " layers=" << o.shape.hidden << " adam=" << o.adam << " rate=" << o.rate << " lbfgs=" << o.lbfgs << " seed=" << o.seed << " roles=" << roles.name();
+		<< " activation=" << (o.shape.activation == Activation::sine ? "sine" : "tanh") << (o.shape.wide_ends ? " ends=wide" : "") << (o.shape.scale != 1 ? " scale=" + std::to_string(int(o.shape.scale)) : "") << " omega=" << o.shape.omega << " width=" << o.shape.width << " layers=" << o.shape.hidden << " adam=" << o.adam << " rate=" << o.rate << " lbfgs=" << o.lbfgs << " seed=" << o.seed << " roles=" << roles.name();
 	const std::string configuration = text.str();
-	const std::string id = (o.name.empty() ? "" : o.name + "_") + problem.name + "_" + type + (o.shape.wide_ends ? "_ends_" : "_") + std::to_string(o.shape.width) + "x" + std::to_string(o.shape.hidden) + "_" + std::to_string(o.seed);
+	const std::string id = (o.name.empty() ? "" : o.name + "_") + problem.name + "_" + type + (o.shape.wide_ends ? "_ends" : "") + (o.shape.scale != 1 ? "_x" + std::to_string(int(o.shape.scale)) : "") + "_" + std::to_string(o.shape.width) + "x" + std::to_string(o.shape.hidden) + "_" + std::to_string(o.seed);
 	const fs::path folder = o.output, table = folder / (id + ".csv"), state = folder / (id + ".state");
 	fs::create_directories(folder);
 
@@ -192,6 +193,7 @@ int main(int argc, char** argv) try {
 		else if (s == "--width") o.shape.width = std::stoul(v);
 		else if (s == "--layers") o.shape.hidden = std::stoul(v);
 		else if (s == "--omega") o.shape.omega = std::stod(v);
+		else if (s == "--scale") o.shape.scale = std::stod(v);
 		else if (s == "--adam") o.adam = std::stoull(v);
 		else if (s == "--rate") o.rate = std::stod(v);
 		else if (s == "--lbfgs") o.lbfgs = std::stoull(v);

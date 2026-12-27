@@ -243,6 +243,29 @@ static void wide_ends() {
 	check(wide < narrow, text);
 }
 
+// The scale changes no bit with floats, and helps narrow posits
+static void scales() {
+	const auto gradient = [](const std::string& roles, double scale, const char* problem) {
+		Shape shape;
+		shape.activation = Activation::sine;
+		shape.omega = shape.first_omega = 30;
+		shape.scale = scale;
+		Problem p(options(problem));
+		Network net(Roles::parse(roles), shape);
+		Array w(*net.roles.optimizer, net.size()), g;
+		w.assign(net.start(5));
+		p.loss(net, w, g);
+		return g.values();
+	};
+	for (const char* const problem : { "image", "heat" }) for (const char* const roles : { "float64", "float32", "bfloat16" })
+		check(gradient(roles, 1, problem) == gradient(roles, 32, problem), std::string("scale 32 changes no gradient of ") + problem + " in " + roles);
+	const std::vector<double> right = gradient("float64", 1, "image");
+	const double without = distance(gradient("posit12_1", 1, "image"), right), with = distance(gradient("posit12_1", 32, "image"), right);
+	char text[120];
+	std::snprintf(text, sizeof text, "scale 32 of posit12_1: gradients differ from float64 by %.1e instead of %.1e", with, without);
+	check(with < without, text);
+}
+
 static void every_format() {
 	std::vector<std::string> names = { "float32", "float32e", "float16", "bfloat16", "emu_mxfp8", "emu_nvfp4", "posit16_1-posit12_1-posit14_2-posit32_2", "posit8_1-float32-emu_mxfp8-float64" };
 	for (const std::string& n : names_of_numbers()) if (n.starts_with("posit")) names.push_back(n);
@@ -289,6 +312,7 @@ int main() {
 	against_single_posits<sw::universal::posit<16, 1>>("posit16_1");
 	against_single_posits<sw::universal::posit<32, 2>>("posit32_2");
 	wide_ends();
+	scales();
 	every_format();
 	std::printf(failed ? "%d FAILED\n" : "all good\n", failed);
 	return failed != 0;

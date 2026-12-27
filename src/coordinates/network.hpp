@@ -17,6 +17,7 @@
 // Values that change their role are rounded to its format. The gradients are divided by the number of points at the end, in
 // the format of the optimizer.
 #include <array>
+#include <cmath>
 #include <random>
 #include <stdexcept>
 #include "numbers.hpp"
@@ -55,11 +56,17 @@ struct Shape {
 	std::size_t inputs = 2, width = 32, hidden = 3;                     // hidden: layers with an activation behind them
 	double first_omega = 1, omega = 1;                                  // of the sine
 	bool wide_ends = false;
+	double scale = 1;                                                   // see Network
 };
 
+// scale: the hidden layers behind the first one multiply with their weights and biases times this power of two, and the sine
+// takes as much less of omega. Mathematically nothing changes, and with floats no bit does. But with omega = 30 the weights
+// are about 0.01 and the sums about 0.03, where posits have fewer bits than close to 1. Those of the first layer are not small
 class Network {
 public:
 	Network(const Roles& r, const Shape& s) : roles(r), shape(s) {
+		int power = 0;
+		if (std::frexp(s.scale, &power) != 0.5 || (s.scale != 1 && s.activation != Activation::sine)) throw std::invalid_argument("The scale has to be a power of two, and is for the sine only");
 		std::size_t in = s.inputs, at = 0;
 		for (std::size_t l = 0; l <= s.hidden; ++l) {
 			const std::size_t out = l < s.hidden ? s.width : 1;
@@ -97,7 +104,7 @@ public:
 			const Layer& a = layers[l];
 			State& s = states[l];
 			const Numbers& F = format(l, roles.forward);
-			const Array& w = as(weight, F, forward_weight);
+			const Array& w = as(multiplied(weight), F, forward_weight);
 			x = &as(*x, F, s.converted);
 			s.input = x;
 			s.z.resize(F, n * a.out);
@@ -108,7 +115,7 @@ public:
 			s.y.resize(F, n * a.out);
 			s.first.resize(F, m);
 			if (derived) { s.second.resize(F, m); s.third.resize(F, m); }
-			F.activate(shape.activation, l == 0 ? shape.first_omega : shape.omega, m, s.z.at(), s.y.at(), s.first.at(), derived ? s.second.at() : nullptr, derived ? s.third.at() : nullptr);
+			F.activate(shape.activation, l == 0 ? shape.first_omega : shape.omega / shape.scale, m, s.z.at(), s.y.at(), s.first.at(), derived ? s.second.at() : nullptr, derived ? s.third.at() : nullptr);
 			for (int c = 0; c < 2; ++c) if (rows.order[std::size_t(c)]) {
 				const std::size_t one = rows.first(c, 1) * a.out, two = one + inner;
 				const bool both = rows.order[std::size_t(c)] == 2;
@@ -136,7 +143,7 @@ public:
 			G.column_sums(rows.points, a.out, dg.at(), sums.at(a.in * a.out));
 			convert(sums.size(), G, sums.at(), O, gradient.at(a.weight));
 			if (l == 0) break;
-			const Array& w = as(weight, B, backward_weight);
+			const Array& w = as(multiplied(weight), B, backward_weight);
 			Array below(B, n * a.in);
 			B.product({ n, a.in, a.out, a.out, 1, 1, a.in }, d.at(), w.at(a.weight), nullptr, below.at());
 			const State& s = states[l - 1];
@@ -154,6 +161,7 @@ public:
 			}
 			d = std::move(below);
 		}
+		if (shape.scale != 1) O.scale(layers.back().weight - layers[1].weight, gradient.at(layers[1].weight), shape.scale, gradient.at(layers[1].weight));
 		O.divide(size_, gradient.at(), by, gradient.at());
 	}
 
@@ -164,9 +172,15 @@ private:
 	struct Layer { std::size_t in, out, weight, bias; };                // the places of its parameters
 	struct State { const Array* input = nullptr; Array converted, z, y, first, second, third; };
 	const Numbers& format(std::size_t layer, const Numbers* role) const { return shape.wide_ends && (layer == 0 || layer + 1 == layers.size()) ? *roles.optimizer : *role; }
+	const Array& multiplied(const Array& weight) {
+		if (shape.scale == 1) return weight;
+		scaled = weight;
+		weight.type().scale(layers.back().weight - layers[1].weight, weight.at(layers[1].weight), shape.scale, scaled.at(layers[1].weight));
+		return scaled;
+	}
 	std::size_t size_ = 0;
 	std::vector<Layer> layers;
 	std::vector<State> states;
 	Rows shown;
-	Array forward_weight, backward_weight, sums, space, delta_space, input_space, first_space, second_space, third_space, z_space;
+	Array scaled, forward_weight, backward_weight, sums, space, delta_space, input_space, first_space, second_space, third_space, z_space;
 };
