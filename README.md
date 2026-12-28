@@ -83,7 +83,8 @@ A format for every role: with `cmake -B build -DFORMATS="16,1;8,1,10,1,12,1"` th
 and gradient. The optimizer and the loss take the widest of the three, and at least 16 bits, or a fourth format: `8,1,8,1,8,1,32,2`.
 
 `_t` at the end of a posit type, as in `posit8_1_t`, gives every tensor of weights, activations and gradients one scale, a power of two
-(`scale_tensors()` of PositNN). It needs no build of its own.
+(`scale_tensors()` of PositNN). `_dls` instead multiplies the loss by a power of two that follows the gradients during training
+(`CenteredLossScaler`), and prints it after every epoch. Both need no build of their own.
 
 ## Many runs, also on computers that may be taken away
 

@@ -18,20 +18,26 @@ public:
 	using L = typename T::Loss;
 	using Label = unsigned short;
 
-	explicit PositTrainer(const Options& o) : loss_scale(o.loss_scale), tensor_scale(o.tensor_scale), optimizer(begin(o), AdamOptions<O>(double(float(o.rate)), 0.9, 0.999, 1e-8)) {}
+	explicit PositTrainer(const Options& o) : loss_scale(o.loss_scale), tensor_scale(o.tensor_scale), scaler(o.dynamic_loss_scale ? std::make_unique<CenteredLossScaler<B>>() : nullptr), optimizer(begin(o), AdamOptions<O>(double(float(o.rate)), 0.9, 0.999, 1e-8)) {}
 
 	double train(const Batch& b) override {
 		net.train();
 		const StdTensor<F> output = net.forward(images(b.input));
 		const auto step = [&](auto&& loss) {
 			optimizer.zero_grad();
+			if (scaler) {
+				scaler->backward(loss, net);
+				optimizer.step(scaler->scale());
+				scaler->update();
+				return double(loss.template item<float>());
+			}
 			// With scales the loss gives its derivative in the type of the optimizer, and it is rounded once its scale is known
 			if (tensor_scale) loss.template backward_scaled<B>(net, loss_scale);
 			else loss.backward(net, loss_scale);
 			optimizer.step(loss_scale);
 			return double(loss.template item<float>());
 		};
-		if (tensor_scale) {
+		if (tensor_scale || scaler) {
 			const StdTensor<O> plain = scale::plain<O>(output);
 			if constexpr (classifies) return step(cross_entropy_loss<O, O, Label, L>(plain, labels(b), Reduction::Mean));
 			else return step(mse_loss<O, O, L>(plain, like(b.wanted, plain), Reduction::Mean));
@@ -72,6 +78,9 @@ public:
 		return h;
 	}
 
+	std::string note() const override { return scaler ? "  loss scale 2^" + std::to_string(scaler->exponent()) : ""; }
+
+
 private:
 	auto& begin(const Options& o) {
 		net.seed(o.seed);
@@ -111,6 +120,7 @@ private:
 
 	double loss_scale;
 	bool tensor_scale;
+	std::unique_ptr<LossScaler<B>> scaler;               // dynamic loss scaling, or none
 	Net<T> net;
 	Adam<O> optimizer;
 };

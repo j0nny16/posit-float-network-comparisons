@@ -5,7 +5,7 @@
 //
 // Types: posit8_2, posit16_1, ... as built (see FORMATS in CMakeLists.txt), also posit8_1-posit10_1-posit12_1 for
 // forward, backward and gradient, with a fourth one for the optimizer and the loss; posit8_2_ls with the loss scale of
-// the thesis; posit8_1_t with one scale for every tensor, a power of two; float32, bfloat16 and float16 if LibTorch was
+// the thesis; posit8_1_dls with one that follows the gradients; posit8_1_t with one scale for every tensor, a power of two; float32, bfloat16 and float16 if LibTorch was
 // there; emu_mxfp4 and others, see run_rounded.cpp, if PositNN has them. All see the same start values, images and noise
 #include <chrono>
 #include <cmath>
@@ -54,7 +54,7 @@ int usage() {
 		if (k.net != net) std::printf("\n  %-9s", (net = k.net).c_str());
 		std::printf(" %s", k.type.c_str());
 	}
-	std::printf("\nposit8_<es>_ls: with the loss scale of the thesis. posit<...>_t: with a scale for every tensor\n");
+	std::printf("\nposit8_<es>_ls: with the loss scale of the thesis. posit<...>_dls: with one that follows the gradients. posit<...>_t: with a scale for every tensor\n");
 	return 2;
 }
 std::string now(const char* format) {
@@ -95,8 +95,8 @@ int run(const Known& k, const Options& o) {
 		}
 		loss /= double(test.size()) * (classifies ? 1.0 : 784.0);
 		const double score = classifies ? 100.0 * double(correct) / double(test.size()) : -10.0 * std::log10(loss);
-		std::printf("epoch %2zu  train loss %.6f  test loss %.6f  %s %.2f%s  training %.1f s, test %.1f s  digest %016llx\n", epoch, train_loss, loss, classifies ? "accuracy" : "PSNR", score, classifies ? " %" : " dB",
-			seconds, since(start), static_cast<unsigned long long>(trainer->digest()));
+		std::printf("epoch %2zu  train loss %.6f  test loss %.6f  %s %.2f%s  training %.1f s, test %.1f s  digest %016llx%s\n", epoch, train_loss, loss, classifies ? "accuracy" : "PSNR", score, classifies ? " %" : " dB",
+			seconds, since(start), static_cast<unsigned long long>(trainer->digest()), trainer->note().c_str());
 		std::fflush(stdout);
 		const bool fresh = !std::filesystem::exists(table);
 		std::ofstream f(table, std::ios::app);
@@ -156,8 +156,8 @@ int main(int argc, char** argv) {
 		mine.type = type;
 		const auto ends = [&type](const std::string& e) { return type.rfind("posit", 0) == 0 && type.size() > e.size() && type.compare(type.size() - e.size(), e.size(), e) == 0; };
 		const bool scaled = ends("_ls");
-		mine.tensor_scale = ends("_t");
-		const std::string plain = type.substr(0, type.size() - (scaled ? 3 : mine.tensor_scale ? 2 : 0));
+		mine.tensor_scale = ends("_t"); mine.dynamic_loss_scale = ends("_dls");
+		const std::string plain = type.substr(0, type.size() - (scaled ? 3 : mine.dynamic_loss_scale ? 4 : mine.tensor_scale ? 2 : 0));
 		const Known* const found = find(o.net, plain);
 		if (found == nullptr) { std::fprintf(stderr, "There is no %s for %s here\n", type.c_str(), o.net.c_str()); return usage(); }
 		if (scaled && !scale_given) {

@@ -11,6 +11,7 @@ struct Options {
 	std::size_t epochs = 10, batches = 0, batch = 128;   // batches: stops an epoch after so many, 0: all images
 	double rate = 1e-3, noise = 0.3, loss_scale = 1.0;
 	unsigned seed = 42;
+	bool dynamic_loss_scale = false;                     // posits: a loss scale that follows the gradients
 	bool tensor_scale = false;                           // posits: one scale for every tensor
 };
 
@@ -28,5 +29,6 @@ public:
 	struct Tested { double loss = 0; std::size_t correct = 0; std::vector<float> output; };      // the sum of the losses, and what came out
 	virtual Tested test(const Batch&) = 0;
 	virtual std::uint64_t digest() = 0;                  // a number for all bits of all parameters
+	virtual std::string note() const { return ""; }      // for the line of an epoch
 	virtual void report() const {}
 };
