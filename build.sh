@@ -6,6 +6,7 @@
 #   bash build.sh --libtorch cpu     the same, but choose: cpu, cuda or rocm (cards of AMD, 4.5 GB)
 #   bash build.sh --no-tune          leaves posit-tune out; the programs run it when they need it
 #   bash build.sh --tune             only runs posit-tune again, for example after an update of the graphics driver
+# From the environment: FORMATS (posit types of compare, see CMakeLists.txt), TARGETS (only these programs), JOBS (compilers at once).
 # Installs nothing and needs no sudo. Everything stays in this folder.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
@@ -45,7 +46,8 @@ if [ -n "$missing" ]; then
 	echo "Missing programs:$missing"
 	if command -v pacman > /dev/null; then echo "    sudo pacman -S --needed gcc cmake make curl unzip"
 	elif command -v apt > /dev/null; then echo "    sudo apt install g++ cmake make curl unzip"
-	elif command -v dnf > /dev/null; then echo "    sudo dnf install gcc-c++ cmake make curl unzip"; fi
+	elif command -v dnf > /dev/null; then echo "    sudo dnf install gcc-c++ cmake make curl unzip"
+	elif command -v zypper > /dev/null; then echo "    sudo zypper install gcc-c++ cmake make curl unzip"; fi
 	exit 1
 fi
 
@@ -112,6 +114,7 @@ if [ -n "$torch" ]; then
 	options+=("-DTORCH=$PWD/$folder/libtorch")
 fi
 
+[ -z "${FORMATS:-}" ] || options+=("-DFORMATS=$FORMATS")
 echo "== Build, takes a few minutes"
 cmake -S . -B build "${options[@]}" > build.log 2>&1 || { tail -20 build.log; fail "cmake, see build.log"; }
 grep "^-- LibTorch" build.log | cut -c4- || true
