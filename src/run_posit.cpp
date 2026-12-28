@@ -1,5 +1,6 @@
 // run_posit.cpp: one network with one posit type for every role. CMake compiles it for every pair: NET (Classify), HEADER
-// (classify.hpp), CLASSIFIES (true), ROLES (bits and es of forward, backward, gradient), MAKE (the name of the function)
+// (classify.hpp), CLASSIFIES (true), ROLES (bits and es of forward, backward, gradient and maybe the optimizer), MAKE (the name of
+// the function)
 #include "device/start.hpp"
 #include "posit_trainer.hpp"
 #define TEXT_(x) #x

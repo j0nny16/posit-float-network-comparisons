@@ -13,13 +13,15 @@ struct Types {
 	using Loss = Optimizer;
 };
 
-// A format for every role: weights and activations, the way back, the gradients of the weights. The optimizer and the loss
-// have at least 16 bits and the es of the first. With three equal formats these are the types above
-template<unsigned bits, unsigned es, unsigned backward_bits, unsigned backward_es, unsigned gradient_bits, unsigned gradient_es>
+// A format for every role: weights and activations, the way back, the gradients of the weights, and the optimizer with its own
+// weights and the loss. Without the last one these have at least 16 bits and the es of the first. With three equal formats these
+// are the types above
+template<unsigned bits, unsigned es, unsigned backward_bits, unsigned backward_es, unsigned gradient_bits, unsigned gradient_es,
+	unsigned optimizer_bits = std::max({ 16u, bits, backward_bits, gradient_bits }), unsigned optimizer_es = es>
 struct RoleTypes {
 	using Forward = sw::universal::posit<bits, es>;
 	using Backward = sw::universal::posit<backward_bits, backward_es>;
 	using Gradient = sw::universal::posit<gradient_bits, gradient_es>;
-	using Optimizer = sw::universal::posit<std::max({ 16u, bits, backward_bits, gradient_bits }), es>;
+	using Optimizer = sw::universal::posit<optimizer_bits, optimizer_es>;
 	using Loss = Optimizer;
 };

@@ -4,7 +4,7 @@
 //           [--loss-scale x] [--seed 42] [--fashion]
 //
 // Types: posit8_2, posit16_1, ... as built (see FORMATS in CMakeLists.txt), also posit8_1-posit10_1-posit12_1 for
-// forward, backward and gradient; posit8_2_ls with the loss scale of the
+// forward, backward and gradient, with a fourth one for the optimizer and the loss; posit8_2_ls with the loss scale of the
 // thesis; float32, bfloat16 and float16 if LibTorch was there; emu_mxfp4 and others, see run_rounded.cpp, if PositNN
 // has them. All see the same start values, images and noise
 #include <chrono>

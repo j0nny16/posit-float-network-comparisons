@@ -80,7 +80,7 @@ slow on most processors for PCs, because LibTorch has no fast code for them ther
 Results: `results/results.csv` and `results/images/`.
 
 A format for every role: with `cmake -B build -DFORMATS="16,1;8,1,10,1,12,1"` there is also `posit8_1-posit10_1-posit12_1`, for forward, backward
-and gradient. The optimizer and the loss take the widest of the three, and at least 16 bits.
+and gradient. The optimizer and the loss take the widest of the three, and at least 16 bits, or a fourth format: `8,1,8,1,8,1,32,2`.
 
 ## Many runs, also on computers that may be taken away
 
