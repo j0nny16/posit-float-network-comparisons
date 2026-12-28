@@ -4,9 +4,9 @@
 //           [--loss-scale x] [--seed 42] [--fashion]
 //
 // Types: posit8_2, posit16_1, ... as built (see FORMATS in CMakeLists.txt), also posit8_1-posit10_1-posit12_1 for
-// forward, backward and gradient, with a fourth one for the optimizer and the loss; posit8_2_ls with the loss scale of the
-// thesis; float32, bfloat16 and float16 if LibTorch was there; emu_mxfp4 and others, see run_rounded.cpp, if PositNN
-// has them. All see the same start values, images and noise
+// forward, backward and gradient, with a fourth one for the optimizer and the loss; posit8_2_ls with the loss scale of
+// the thesis; posit8_1_t with one scale for every tensor, a power of two; float32, bfloat16 and float16 if LibTorch was
+// there; emu_mxfp4 and others, see run_rounded.cpp, if PositNN has them. All see the same start values, images and noise
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -54,7 +54,7 @@ int usage() {
 		if (k.net != net) std::printf("\n  %-9s", (net = k.net).c_str());
 		std::printf(" %s", k.type.c_str());
 	}
-	std::printf("\nposit8_<es>_ls: with the loss scale of the thesis\n");
+	std::printf("\nposit8_<es>_ls: with the loss scale of the thesis. posit<...>_t: with a scale for every tensor\n");
 	return 2;
 }
 std::string now(const char* format) {
@@ -154,8 +154,10 @@ int main(int argc, char** argv) {
 	for (const std::string& type : types) {
 		Options mine = o;
 		mine.type = type;
-		const bool scaled = type.size() > 3 && type.compare(type.size() - 3, 3, "_ls") == 0;
-		const std::string plain = scaled ? type.substr(0, type.size() - 3) : type;
+		const auto ends = [&type](const std::string& e) { return type.rfind("posit", 0) == 0 && type.size() > e.size() && type.compare(type.size() - e.size(), e.size(), e) == 0; };
+		const bool scaled = ends("_ls");
+		mine.tensor_scale = ends("_t");
+		const std::string plain = type.substr(0, type.size() - (scaled ? 3 : mine.tensor_scale ? 2 : 0));
 		const Known* const found = find(o.net, plain);
 		if (found == nullptr) { std::fprintf(stderr, "There is no %s for %s here\n", type.c_str(), o.net.c_str()); return usage(); }
 		if (scaled && !scale_given) {

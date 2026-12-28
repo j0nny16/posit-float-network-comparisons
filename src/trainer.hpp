@@ -11,6 +11,7 @@ struct Options {
 	std::size_t epochs = 10, batches = 0, batch = 128;   // batches: stops an epoch after so many, 0: all images
 	double rate = 1e-3, noise = 0.3, loss_scale = 1.0;
 	unsigned seed = 42;
+	bool tensor_scale = false;                           // posits: one scale for every tensor
 };
 
 // Images one after the other, 28 x 28 each

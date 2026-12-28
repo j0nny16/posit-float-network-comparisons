@@ -82,6 +82,9 @@ Results: `results/results.csv` and `results/images/`.
 A format for every role: with `cmake -B build -DFORMATS="16,1;8,1,10,1,12,1"` there is also `posit8_1-posit10_1-posit12_1`, for forward, backward
 and gradient. The optimizer and the loss take the widest of the three, and at least 16 bits, or a fourth format: `8,1,8,1,8,1,32,2`.
 
+`_t` at the end of a posit type, as in `posit8_1_t`, gives every tensor of weights, activations and gradients one scale, a power of two
+(`scale_tensors()` of PositNN). It needs no build of its own.
+
 ## Many runs, also on computers that may be taken away
 
 `tools/queue.sh` runs a list of commands, each on cores of its own, and copies the results away. After an interruption the same call goes on,
