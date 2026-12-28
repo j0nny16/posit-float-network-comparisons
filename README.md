@@ -44,7 +44,7 @@ bash build.sh --libtorch
 This ends with `posit-tune`. Without `--libtorch` there are only the networks in posits. `--libtorch cpu`, `cuda` or `rocm` chooses the version
 of LibTorch; the one for ROCm has not been tried yet.
 
-Posits use a graphics card as soon as there is an OpenCL driver: `opencl-nvidia` (Arch), and for AMD `rocm-opencl-icd` (Ubuntu),
+Posits use a graphics card as soon as there is an OpenCL driver: `opencl-nvidia` (Arch), and for AMD `rocm-opencl-icd` (newer Ubuntu; on 24.04 ROCm from AMD),
 `rocm-opencl-runtime` (Arch) or `rocm-opencl` (Fedora). With AMD the user has to be in the groups `render` and `video`. `clinfo -l`
 must show the card.
 
