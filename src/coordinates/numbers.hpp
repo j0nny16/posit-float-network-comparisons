@@ -8,6 +8,7 @@
 //   float32          in float32
 //   float32e         in float64, rounded to float32 once: tells what the format does from what the exact sums do
 //   float16, bfloat16   in float32, rounded once, as processors do it
+//   fp12e4, ...      the same for 12 bits, 4 of them for the exponent. No hardware has these
 //   emu_...          in float32, of operands rounded to that format. All else is computed in float32
 #include <cstddef>
 #include <cstdint>

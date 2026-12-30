@@ -2,11 +2,11 @@
 #include <algorithm>
 #include <bit>
 #include <immintrin.h>
-#include <positnn/rounded/formats.hpp>
+#include "../halves.hpp"
 #include "formulas.hpp"
 
-// 16 bits in a float: every operation is computed in float32 and rounded, which gives the nearest number for + - * / and the root
-template<bool brain> struct Small {
+// Up to 16 bits in a float: every operation is computed in float32 and rounded, which gives the nearest number for + - * / and the root
+template<float (*to_nearest)(float)> struct Small {
 	float v = 0;
 	Small() = default;
 	explicit Small(float x) : v(round(x)) {}
@@ -35,14 +35,7 @@ private:
 		const bool away = std::fabs(double(f)) > std::fabs(x);
 		return std::bit_cast<float>((away ? b - 1 : b) | 1u);
 	}
-	static float round(float x) {
-		if constexpr (brain) {
-			const std::uint32_t b = std::bit_cast<std::uint32_t>(x);
-			if (x != x) return x;
-			return std::bit_cast<float>((b + 0x7fffu + (b >> 16 & 1u)) & 0xffff0000u);
-		}
-		else return float(static_cast<_Float16>(x));
-	}
+	static float round(float x) { return to_nearest(x); }
 };
 
 namespace {
@@ -124,7 +117,7 @@ public:
 
 class Rounded final : public Floats<float, float> {
 public:
-	explicit Rounded(const std::string& name) : Floats("emu_" + name), format(rounded::parse_format(name)) {}
+	explicit Rounded(const std::string& name) : Floats("emu_" + name), format((add_halves(), rounded::parse_format(name))) {}
 	void product(const Product& p, const void* a, const void* b, const void* addend, void* c) const override {
 		// blocks go along the sums
 		const auto operand = [&](const void* x, std::size_t lines, std::size_t line, std::size_t step) {
@@ -145,8 +138,12 @@ std::unique_ptr<Numbers> make_float_numbers(const std::string& name) {
 	if (name == "float64") return std::make_unique<Floats<double, double>>(name);
 	if (name == "float32") return std::make_unique<Floats<float, float>>(name);
 	if (name == "float32e") return std::make_unique<Floats<float, double>>(name);
-	if (name == "float16") return std::make_unique<Floats<Small<false>, float>>(name);
-	if (name == "bfloat16") return std::make_unique<Floats<Small<true>, float>>(name);
+	if (name == "float16") return std::make_unique<Floats<Small<to_float16>, float>>(name);
+	if (name == "bfloat16") return std::make_unique<Floats<Small<to_bfloat16>, float>>(name);
+	// as in halves.hpp: fp12e4 has 12 bits, 4 of them for the exponent
+#define NARROW(bits, e) if (name == "fp" #bits "e" #e) return std::make_unique<Floats<Small<to_small_float<e, bits - 1 - e>>, float>>(name);
+	NARROW(14, 5) NARROW(12, 4) NARROW(12, 5) NARROW(12, 6) NARROW(10, 4) NARROW(10, 5) NARROW(8, 3) NARROW(8, 4) NARROW(8, 5)
+#undef NARROW
 	if (name.starts_with("emu_")) return std::make_unique<Rounded>(name.substr(4));
 	return nullptr;
 }
