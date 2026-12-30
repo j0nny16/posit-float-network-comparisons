@@ -2,12 +2,12 @@
 """Table of many runs of build/compare whose output was kept in files, as tools/once.sh does: means over the seeds.
     compare_table.py <file> [<file> ...]      the seed is the last number in the name: ..._11.txt
 "against float32" is the mean of the differences with the same seed. "close": at most 0.5 worse than that. "learns": clearly better
-than guessing, which is 10 % for the classifier, and for the others an image of the mean grey. "best on the way" is the mean of the
+than guessing, which is 10 % for the classifier and ResNet-20, and for the others an image of the mean grey. "best on the way" is the mean of the
 best epochs. "breaks down": that one learns, and at least one seed ends no better than guessing, or more than 5 below its best epoch."""
 import re, statistics as st, sys
 from collections import defaultdict
 
-GUESS = {("classify", "MNIST"): 10.0, ("classify", "FashionMNIST"): 10.0}
+GUESS = {("classify", "MNIST"): 10.0, ("classify", "FashionMNIST"): 10.0, ("resnet", "CIFAR10"): 10.0}
 def psnr_of_constant(dataset):
     try:
         with open(__file__.rsplit("/", 2)[0] + "/data/%s/t10k-images-idx3-ubyte" % dataset, "rb") as f: pixels = f.read()[16:]
@@ -27,7 +27,7 @@ for name in sys.argv[1:]:
     runs[head[1], head[3]][head[2], seed[1]] = (int(ends[-1][0]), float(ends[-1][1]), max([float(s) for e, s in ends if int(e) > 0] or [float(ends[-1][1])]))
 for (net, dataset), of in sorted(runs.items()):
     guess = GUESS.get((net, dataset)) or psnr_of_constant(dataset)
-    unit = "accuracy %" if net == "classify" else "PSNR dB"
+    unit = "accuracy %" if net in ("classify", "resnet") else "PSNR dB"
     print("\n### %s, %s, %s epochs%s\n\n| type | %s | against float32 | smallest, largest | best on the way | seeds | |\n|---|--:|--:|--:|--:|--:|---|" %
           (net, dataset, "/".join(sorted({str(e) for e, _, _ in of.values()})), ", guessing: %.1f" % guess if guess else "", unit))
     kinds, bests = defaultdict(dict), defaultdict(dict)
