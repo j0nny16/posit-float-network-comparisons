@@ -67,7 +67,7 @@ Reference reference(const Batch& b, unsigned seed, torch::Dtype kind) {
 	return r;
 }
 
-template<class T, bool rounded_layers>
+template<class T, bool rounded_layers, bool scaling = false>
 void compare(const char* name, const Batch& b, unsigned seed, const Reference& r, double tolerance, double gradient_tolerance, bool sums) {
 	using F = typename T::Forward;
 	using O = typename T::Optimizer;
@@ -82,13 +82,14 @@ void compare(const char* name, const Batch& b, unsigned seed, const Reference& r
 		for (std::size_t i = 0; i < values[n].size(); ++i) parameters[n].weight[i] = O(values[n][i]);
 		parameters[n].update();
 	}
+	if constexpr (scaling) net.scale_tensors();
 	Adam<O> adam(parameters, AdamOptions<O>(1e-3));
 	net.train();
 	StdTensor<F> x({ b.size(), 3, 32, 32 });
 	for (std::size_t i = 0; i < x.size(); ++i) x[i] = F(b.input[i]);
 	const StdTensor<F> out = net.forward(x);
 	std::vector<double> output(out.size());
-	for (std::size_t i = 0; i < out.size(); ++i) output[i] = double(out[i]);
+	for (std::size_t i = 0; i < out.size(); ++i) output[i] = std::ldexp(double(out[i]), out.exponent());
 	char line[200];
 	std::snprintf(line, sizeof line, "%s: outputs, distance %.2g", name, distance(output, r.output));
 	check(distance(output, r.output) < tolerance, line);
@@ -107,8 +108,14 @@ void compare(const char* name, const Batch& b, unsigned seed, const Reference& r
 	else {
 		StdTensor<unsigned short> labels({ b.size() });
 		for (std::size_t i = 0; i < b.size(); ++i) labels[i] = b.label[i];
+		if constexpr (scaling) {
+			cross_entropy_loss<O, O, unsigned short, typename T::Loss> loss(scale::plain<O>(out), labels, Reduction::Mean);
+			loss.template backward_scaled<typename T::Backward>(net);
+		}
+		else {
 		cross_entropy_loss<F, typename T::Backward, unsigned short, typename T::Loss> loss(out, labels, Reduction::Mean);
 		loss.backward(net);
+		}
 	}
 	double worst = 0;
 	std::size_t at = 0;
@@ -126,7 +133,7 @@ void compare(const char* name, const Batch& b, unsigned seed, const Reference& r
 	net.eval();
 	const StdTensor<F> later = net.forward(x);
 	std::vector<double> after(later.size());
-	for (std::size_t i = 0; i < later.size(); ++i) after[i] = double(later[i]);
+	for (std::size_t i = 0; i < later.size(); ++i) after[i] = std::ldexp(double(later[i]), later.exponent());
 	std::snprintf(line, sizeof line, "%s: after one step of Adam, in eval mode, distance %.2g", name, distance(after, r.after));
 	check(distance(after, r.after) < 10 * tolerance, line);
 }
@@ -151,6 +158,9 @@ int main() {
 	// The gradients of the batch normalizations come from large numbers that cancel: float32 loses three of its seven
 	// digits there, posit<16,2> has about four
 	compare<RoleTypes<16, 2, 16, 2, 16, 2, 32, 2>, false>("posit<16,2>, optimizer posit<32,2>", b, o.seed, r, 3e-2, 0.3, sums);
+	compare<RoleTypes<16, 2, 16, 2, 16, 2, 32, 2>, false, true>("posit<16,2>, a scale for every tensor", b, o.seed, r, 3e-2, 0.1, false);
+	compare<RoleTypes<12, 1, 12, 1, 12, 1, 32, 2>, false, true>("posit<12,1>, a scale for every tensor", b, o.seed, r, 0.1, 0.5, false);
+	compare<RoleTypes<8, 2, 8, 2, 8, 2, 32, 2>, false, true>("posit<8,2>, a scale for every tensor", b, o.seed, r, 1, 2, false);
 	std::printf("%s\n", failed ? "SOME CHECKS FAILED" : "all good");
 	return failed ? 1 : 0;
 }

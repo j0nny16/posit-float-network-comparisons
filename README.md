@@ -86,6 +86,26 @@ and gradient. The optimizer and the loss take the widest of the three, and at le
 (`scale_tensors()` of PositNN). `_dls` instead multiplies the loss by a power of two that follows the gradients during training
 (`CenteredLossScaler`), and prints it after every epoch. Both need no build of their own.
 
+`resnet` is ResNet-20 on CIFAR-10, with Adam and a rate that falls like half a cosine (`--constant` keeps it). Posits of up to 16 bits have
+the few numbers of every channel of the batch normalizations in the type of the optimizer, as narrow floats usually do.
+
+```bash
+bash tools/fetch.sh cifar                                          # 170 MB, once
+build/compare resnet float32 posit16_1 posit8_2_t --epochs 30
+```
+
+## A small language model
+
+`build/story` runs stories15M of [llama2.c](https://github.com/karpathy/llama2.c) with rounded numbers, without training. It prints the loss on
+stories the model has not seen, how often the most likely next token is that of `float32`, and a story.
+
+```bash
+bash tools/fetch.sh stories                                        # 83 MB, once
+cmake --build build --target story -j 8
+build/story float32 posit12_1 mxfp8 posit8_0m                      # rounds the inputs of the linear layers and their weights
+build/story --everywhere float32 bfloat16 posit12_1                # rounds every number, only for formats without scales
+```
+
 ## Many runs, also on computers that may be taken away
 
 `tools/queue.sh` runs a list of commands, each on cores of its own, and copies the results away. After an interruption the same call goes on,
@@ -213,6 +233,7 @@ Processor and graphics card need no attention. More posit types: `cmake -B build
 ```bash
 cmake --build build --target test-layers && build/test-layers 200 1
 cmake --build build --target test-coordinates && build/test-coordinates
+cmake --build build --target test-resnet && build/test-resnet      # against LibTorch in double, needs CIFAR-10
 ```
 
 The first compares random layers on the card and on the processor bit by bit. The second compares the networks of coordinates with single

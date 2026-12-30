@@ -49,7 +49,7 @@ struct Model {
 
 Model load(const std::string& name) {
 	std::ifstream f(name, std::ios::binary);
-	if (!f) stop("cannot open " + name + ", see build.sh");
+	if (!f) stop("cannot open " + name + ", see tools/fetch.sh");
 	Model m;
 	f.read(reinterpret_cast<char*>(&m.c), sizeof m.c);
 	m.shared = m.c.vocab > 0;
@@ -85,7 +85,7 @@ struct Tokenizer {
 	std::unordered_map<std::string, int> index;
 	Tokenizer(const std::string& name, int vocab) {
 		std::ifstream f(name, std::ios::binary);
-		if (!f) stop("cannot open " + name + ", see build.sh");
+		if (!f) stop("cannot open " + name + ", see tools/fetch.sh");
 		int longest = 0;
 		f.read(reinterpret_cast<char*>(&longest), sizeof longest);
 		for (int i = 0; i < vocab; ++i) {
@@ -304,7 +304,7 @@ int most_likely(const float* logits, int n) {
 // before the first separator is left out
 std::vector<std::string> stories(const std::string& name, std::size_t count) {
 	std::ifstream f(name);
-	if (!f) stop("cannot open " + name + ", see build.sh");
+	if (!f) stop("cannot open " + name + ", see tools/fetch.sh");
 	std::stringstream all;
 	all << f.rdbuf();
 	const std::string text = all.str(), end = "<|endoftext|>";

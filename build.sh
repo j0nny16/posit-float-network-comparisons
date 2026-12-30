@@ -6,6 +6,8 @@
 #   bash build.sh --libtorch cpu     the same, but choose: cpu, cuda or rocm (cards of AMD, 4.5 GB)
 #   bash build.sh --no-tune          leaves posit-tune out; the programs run it when they need it
 #   bash build.sh --tune             only runs posit-tune again, for example after an update of the graphics driver
+#   bash build.sh --cifar            also fetches CIFAR-10 for resnet (170 MB)
+#   bash build.sh --stories          also fetches the language model stories15M of llama2.c and stories to test it on (83 MB)
 # From the environment: FORMATS (posit types of compare, see CMakeLists.txt), TARGETS (only these programs), JOBS (compilers at once).
 # Installs nothing and needs no sudo. Everything stays in this folder.
 set -euo pipefail
@@ -13,6 +15,7 @@ cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 fail() { echo "ERROR: $*" >&2; exit 1; }
 torch=
 tune=1
+extra=
 while [ $# -gt 0 ]; do
 	case $1 in
 		--libtorch)
@@ -21,8 +24,10 @@ while [ $# -gt 0 ]; do
 				*) torch=cpu; [ -r /proc/driver/nvidia/version ] && torch=cuda ;;
 			esac ;;
 		--no-tune) tune=0 ;;
+		--cifar) extra="$extra cifar" ;;
+		--stories) extra="$extra stories" ;;
 		--tune) [ -x build/posit-tune ] || fail "build first: bash build.sh"; exec build/posit-tune ;;
-		*) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 2 ;;
+		*) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 2 ;;
 	esac
 	shift
 done
@@ -79,6 +84,7 @@ fetch FashionMNIST $fashion train-images-idx3-ubyte c59f468a2f672dc815687fe0f838
 fetch FashionMNIST $fashion train-labels-idx1-ubyte bad3541b69d912435c50bb6ba87bec294ff4f6a2e1246121d8633921760443d9
 fetch FashionMNIST $fashion t10k-images-idx3-ubyte 5b4141f0afbad91edebe8549f8fcffe087ea10ca49f1dbef5c9a5cd8815ce37b
 fetch FashionMNIST $fashion t10k-labels-idx1-ubyte 0402a96d92fd2663957122ceb108a494c5af83dab82d92729df917d7dec38c34
+[ -z "$extra" ] || bash tools/fetch.sh $extra
 
 options=()
 if [ -n "$torch" ]; then

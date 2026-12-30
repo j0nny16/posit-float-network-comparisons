@@ -64,7 +64,7 @@ private:
 	[[noreturn]] static void stop(const std::string& what) { std::fprintf(stderr, "%s\n", what.c_str()); std::exit(2); }
 	static std::vector<unsigned char> file(const std::string& name) {
 		std::FILE* const f = std::fopen(name.c_str(), "rb");
-		if (f == nullptr) stop("cannot open " + name + ", see build.sh");
+		if (f == nullptr) stop("cannot open " + name + ", see tools/fetch.sh");
 		std::vector<unsigned char> all, part(1 << 20);
 		for (std::size_t n; (n = std::fread(part.data(), 1, part.size(), f)) > 0;) all.insert(all.end(), part.begin(), part.begin() + long(n));
 		std::fclose(f);

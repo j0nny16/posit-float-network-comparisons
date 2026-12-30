@@ -5,7 +5,12 @@
 // A block: convolution, batch normalization, ReLU, convolution, batch normalization, plus its input, ReLU. Where a stage
 // begins, the first convolution takes every second pixel, and so does the shortcut, which fills the new channels with
 // zeros (option A of the paper): the shortcuts have no weights. The convolutions have no bias, as the batch
-// normalization after them would take it away
+// normalization after them would take it away.
+//
+// With posits of up to 16 bits and a wider optimizer, the batch normalizations keep the few numbers of every channel in the
+// type of the optimizer (wide_channels), as networks in narrow floats do it too. scale_tensors() works as in the other nets
+#include <algorithm>
+#include <cmath>
 #include <memory>
 #include <type_traits>
 #include <vector>
@@ -30,20 +35,21 @@ template<class V> V mean_of(V const* x, std::size_t const n, std::size_t const s
 	}
 }
 
-// [N, C, H, W] to [N, C]: the mean over the pixels
+// [N, C, H, W] to [N, C]: the mean over the pixels. A scale stays as it is
 template<class V> StdTensor<V> pool(StdTensor<V> const& x) {
 	const std::size_t images = x.shape()[0], channels = x.shape()[1], places = x.shape()[2] * x.shape()[3];
 	StdTensor<V> y({ images, channels });
 	parallel_for(images, [&](std::size_t const b) {
 		for (std::size_t c = 0; c < channels; ++c) y[b * channels + c] = mean_of(x.data() + (b * channels + c) * places, places, 1);
 	});
+	y.set_exponent(x.exponent());
 	return y;
 }
 
-// The way back: every pixel gets its share, rounded once
-template<class V> StdTensor<V> unpool(StdTensor<V> const& d, std::vector<std::size_t> const& shape) {
+// The way back: every pixel gets the number of its channel times factor, rounded once
+template<class V> StdTensor<V> unpool(StdTensor<V> const& d, std::vector<std::size_t> const& shape, double const factor) {
 	const std::size_t images = shape[0], channels = shape[1], places = shape[2] * shape[3];
-	const V part(1.0 / double(places));
+	const V part(factor);
 	StdTensor<V> x(shape);
 	parallel_for(images, [&](std::size_t const b) {
 		for (std::size_t c = 0; c < channels; ++c) {
@@ -51,6 +57,20 @@ template<class V> StdTensor<V> unpool(StdTensor<V> const& d, std::vector<std::si
 			for (std::size_t p = 0; p < places; ++p) x[(b * channels + c) * places + p] = share;
 		}
 	});
+	x.set_exponent(d.exponent());
+	return x;
+}
+
+// x + y, rounded once. Tensors with scales: in the next wider type, and then with a scale that suits the sum
+template<class V> StdTensor<V> plus(StdTensor<V> x, StdTensor<V> const& y, bool const scaling) {
+	if constexpr (!is_float<V>) if (scaling) {
+		using W = scale::Wide<V>;
+		const int exponent = std::max(x.exponent(), y.exponent());
+		StdTensor<W> sum = scale::with_exponent<W>(x, exponent);
+		sum += scale::with_exponent<W>(y, exponent);
+		return scale::scaled<V>(sum);
+	}
+	x += y;
 	return x;
 }
 
@@ -62,6 +82,7 @@ template<class V> StdTensor<V> shortcut(StdTensor<V> const& x, std::size_t const
 	y.set(V(0));
 	for (std::size_t b = 0; b < images; ++b) for (std::size_t c = 0; c < in; ++c) for (std::size_t i = 0; i < H; ++i) for (std::size_t j = 0; j < W; ++j)
 		y[((b * out + c) * H + i) * W + j] = x[((b * in + c) * h + i * stride) * w + j * stride];
+	y.set_exponent(x.exponent());
 	return y;
 }
 template<class V> StdTensor<V> shortcut_back(StdTensor<V> const& d, std::vector<std::size_t> const& shape, std::size_t const stride) {
@@ -71,7 +92,13 @@ template<class V> StdTensor<V> shortcut_back(StdTensor<V> const& d, std::vector<
 	x.set(V(0));
 	for (std::size_t b = 0; b < images; ++b) for (std::size_t c = 0; c < in; ++c) for (std::size_t i = 0; i < H; ++i) for (std::size_t j = 0; j < W; ++j)
 		x[((b * in + c) * h + i * stride) * w + j * stride] = d[((b * out + c) * H + i) * W + j];
+	x.set_exponent(d.exponent());
 	return x;
+}
+
+template<class Normalization, class T> void keep_channels_wide(Normalization& bn) {
+	if constexpr (!is_float<typename T::Forward>)
+		if constexpr (T::Forward::nbits <= 16 && T::Backward::nbits <= 16 && (T::Optimizer::nbits > T::Forward::nbits || T::Optimizer::nbits > T::Backward::nbits)) bn.wide_channels();
 }
 
 template<typename T>
@@ -86,13 +113,14 @@ public:
 		: out(out), stride(stride), conv1(in, out, 3, stride, 1, 1, false), bn1(out), conv2(out, out, 3, 1, 1, 1, false), bn2(out) {
 		this->register_module(conv1); this->register_module(bn1);
 		this->register_module(conv2); this->register_module(bn2);
+		keep_channels_wide<BatchNorm2d<O, F, B, G>, T>(bn1);
+		keep_channels_wide<BatchNorm2d<O, F, B, G>, T>(bn2);
 	}
 	StdTensor<F> forward(StdTensor<F> const& x) {
 		shape = x.shape();
 		StdTensor<F> y = relu1.forward(bn1.forward(conv1.forward(x)));
 		y = bn2.forward(conv2.forward(y));
-		y += shortcut(x, out, stride);
-		return relu2.forward(y);
+		return relu2.forward(plus(std::move(y), shortcut(x, out, stride), this->scaling));
 	}
 	StdTensor<B> backward(StdTensor<B> d) {
 		d = relu2.backward(d);
@@ -101,8 +129,7 @@ public:
 		x = relu1.backward(x);
 		x = bn1.backward(x);
 		x = conv1.backward(x);
-		x += shortcut_back(d, shape, stride);
-		return x;
+		return plus(std::move(x), shortcut_back(d, shape, stride), this->scaling);
 	}
 
 private:
@@ -128,6 +155,7 @@ public:
 	Resnet() : conv(3, 16, 3, 1, 1, 1, false), bn(16), fc(64, 10) {
 		this->register_module(conv);
 		this->register_module(bn);
+		resnet::keep_channels_wide<BatchNorm2d<O, F, B, G>, T>(bn);
 		std::size_t in = 16;
 		for (const std::size_t out : { 16, 32, 64 }) for (int i = 0; i < 3; ++i) {
 			blocks.push_back(std::make_unique<resnet::Block<T>>(in, out, i == 0 && out != 16 ? 2 : 1));
@@ -142,10 +170,17 @@ public:
 		x = relu.forward(bn.forward(conv.forward(x)));
 		for (auto& b : blocks) x = b->forward(x);
 		shape = x.shape();
+		if constexpr (!resnet::is_float<F>) if (this->scaling) return fc.forward(resnet::pool(scale::wide(x)));
 		return fc.forward(resnet::pool(x));
 	}
 	StdTensor<B> backward(StdTensor<B> d) {
-		d = resnet::unpool(fc.backward(d), shape);
+		d = fc.backward(d);
+		if (this->scaling) {                                  // the share of a pixel goes into the scale, so nothing is rounded
+			const int places = int(shape[2] * shape[3]);
+			d.set_exponent(d.exponent() - std::ilogb(places));
+			d = resnet::unpool(d, shape, std::ldexp(1.0, std::ilogb(places)) / places);
+		}
+		else d = resnet::unpool(d, shape, 1.0 / double(shape[2] * shape[3]));
 		for (std::size_t i = blocks.size(); i-- > 0;) d = blocks[i]->backward(d);
 		d = relu.backward(d);
 		d = bn.backward(d);
