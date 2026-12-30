@@ -142,7 +142,7 @@ std::unique_ptr<Numbers> make_float_numbers(const std::string& name) {
 	if (name == "bfloat16") return std::make_unique<Floats<Small<to_bfloat16>, float>>(name);
 	// as in halves.hpp: fp12e4 has 12 bits, 4 of them for the exponent
 #define NARROW(bits, e) if (name == "fp" #bits "e" #e) return std::make_unique<Floats<Small<to_small_float<e, bits - 1 - e>>, float>>(name);
-	NARROW(14, 5) NARROW(12, 4) NARROW(12, 5) NARROW(12, 6) NARROW(10, 4) NARROW(10, 5) NARROW(8, 3) NARROW(8, 4) NARROW(8, 5)
+	NARROW(14, 4) NARROW(14, 5) NARROW(13, 4) NARROW(13, 5) NARROW(12, 3) NARROW(12, 4) NARROW(12, 5) NARROW(12, 6) NARROW(10, 3) NARROW(10, 4) NARROW(10, 5) NARROW(8, 3) NARROW(8, 4) NARROW(8, 5)
 #undef NARROW
 	if (name.starts_with("emu_")) return std::make_unique<Rounded>(name.substr(4));
 	return nullptr;

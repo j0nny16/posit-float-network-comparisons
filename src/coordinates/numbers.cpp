@@ -22,7 +22,7 @@ const Numbers& numbers(const std::string& name) {
 	return *found;
 }
 std::vector<std::string> names_of_numbers() {
-	std::vector<std::string> names = { "float64", "float32", "float32e", "float16", "bfloat16", "fp14e5", "fp12e4", "fp12e5", "fp12e6", "fp10e4", "fp10e5", "fp8e3", "fp8e4", "fp8e5", "emu_mxfp8", "emu_mxfp6", "emu_mxfp4", "emu_nvfp4", "emu_posit<bits>_<es><scale>", "emu_fp<bits>e<exponent bits><m>" };
+	std::vector<std::string> names = { "float64", "float32", "float32e", "float16", "bfloat16", "fp14e4", "fp14e5", "fp13e4", "fp13e5", "fp12e3", "fp12e4", "fp12e5", "fp12e6", "fp10e3", "fp10e4", "fp10e5", "fp8e3", "fp8e4", "fp8e5", "emu_mxfp8", "emu_mxfp6", "emu_mxfp4", "emu_nvfp4", "emu_posit<bits>_<es><scale>", "emu_fp<bits>e<exponent bits><m>" };
 #define RUN(bits, es) names.push_back("posit" #bits "_" #es);
 #include "coordinate_formats.inc"
 #undef RUN
