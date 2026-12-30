@@ -121,6 +121,7 @@ if [ -n "$torch" ]; then
 fi
 
 [ -z "${FORMATS:-}" ] || options+=("-DFORMATS=$FORMATS")
+options+=(-UNETS)                                                # the networks of today, not those of an earlier build
 echo "== Build, takes a few minutes"
 cmake -S . -B build "${options[@]}" > build.log 2>&1 || { tail -20 build.log; fail "cmake, see build.log"; }
 grep "^-- LibTorch" build.log | cut -c4- || true
