@@ -1,7 +1,9 @@
 // compare.cpp: trains one network with several number types, one after the other, and writes what they reach
 //
-//   compare <classify|fc|conv> <type> [<type> ...] [--epochs 10] [--batches 0] [--batch 128] [--rate 0.001] [--noise 0.3]
-//           [--loss-scale x] [--seed 42] [--fashion]
+//   compare <classify|fc|conv|resnet> <type> [<type> ...] [--epochs 10] [--batches 0] [--batch 128] [--rate 0.001] [--noise 0.3]
+//           [--loss-scale x] [--seed 42] [--fashion] [--cosine | --constant]
+//
+// resnet is ResNet-20 on CIFAR-10. It lowers the rate as half a cosine over the epochs, the others keep it (--cosine, --constant).
 //
 // Types: posit8_2, posit16_1, ... as built (see FORMATS in CMakeLists.txt), also posit8_1-posit10_1-posit12_1 for
 // forward, backward and gradient, with a fourth one for the optimizer and the loss; posit8_2_ls with the loss scale of
@@ -14,6 +16,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include "cifar.hpp"
 #include "data.hpp"
 #include "scales.hpp"
 #include "trainer.hpp"
@@ -35,6 +38,7 @@ const std::vector<Known>& known() {
 		{ "classify", "float32", make_float }, { "classify", "bfloat16", make_float }, { "classify", "float16", make_float },
 		{ "fc", "float32", make_float }, { "fc", "bfloat16", make_float }, { "fc", "float16", make_float },
 		{ "conv", "float32", make_float }, { "conv", "bfloat16", make_float }, { "conv", "float16", make_float },
+		{ "resnet", "float32", make_float }, { "resnet", "bfloat16", make_float }, { "resnet", "float16", make_float },
 #endif
 	};
 	return all;
@@ -42,13 +46,13 @@ const std::vector<Known>& known() {
 const Known* find(const std::string& net, const std::string& type) {
 	for (const Known& k : known()) if (k.net == net && k.type == type) return &k;
 #ifdef WITH_ROUNDED
-	static const std::vector<Known> rounded = { { "classify", "emu_", make_rounded }, { "fc", "emu_", make_rounded }, { "conv", "emu_", make_rounded } };
+	static const std::vector<Known> rounded = { { "classify", "emu_", make_rounded }, { "fc", "emu_", make_rounded }, { "conv", "emu_", make_rounded }, { "resnet", "emu_", make_rounded } };
 	if (type.rfind("emu_", 0) == 0) for (const Known& k : rounded) if (k.net == net) return &k;
 #endif
 	return nullptr;
 }
 int usage() {
-	std::printf("compare <net> <type> [<type> ...] [--epochs 10] [--batches 0] [--batch 128] [--rate 0.001] [--noise 0.3] [--loss-scale x] [--seed 42] [--fashion]\nIn this program:");
+	std::printf("compare <net> <type> [<type> ...] [--epochs 10] [--batches 0] [--batch 128] [--rate 0.001] [--noise 0.3] [--loss-scale x] [--seed 42] [--fashion] [--cosine | --constant]\nIn this program:");
 	std::string net;
 	for (const Known& k : known()) {
 		if (k.net != net) std::printf("\n  %-9s", (net = k.net).c_str());
@@ -74,10 +78,12 @@ void picture(const std::string& name, const Batch& b, const std::vector<float>& 
 		f.put(char(static_cast<unsigned char>(std::lround(std::fmin(std::fmax((*x)[(i * 28 + row) * 28 + c], 0.0f), 1.0f) * 255.0f))));
 }
 
+template<class Data>
 int run(const Known& k, const Options& o) {
-	const bool classifies = o.net == "classify";
-	Dataset train(std::string(PROJECT_FOLDER) + "/data/" + o.dataset, o, true);
-	const Dataset test(std::string(PROJECT_FOLDER) + "/data/" + o.dataset, o, false);
+	const bool classifies = o.net == "classify" || o.net == "resnet";
+	const std::string data = std::string(PROJECT_FOLDER) + "/data/" + o.dataset + (o.dataset == "CIFAR10" ? "/cifar-10-batches-bin" : "");
+	Data train(data, o, true);
+	const Data test(data, o, false);
 	std::printf("\n%s with %s on %s, loss scale %g\n", o.net.c_str(), o.type.c_str(), o.dataset.c_str(), o.loss_scale);
 	const std::unique_ptr<Trainer> trainer = k.make(o);
 	const std::string id = now("%Y%m%d_%H%M%S"), folder = std::string(PROJECT_FOLDER) + "/results", table = folder + "/results.csv";
@@ -106,6 +112,7 @@ int run(const Known& k, const Options& o) {
 	};
 	finish(0, NAN, 0);
 	for (std::size_t epoch = 1; epoch <= o.epochs; ++epoch) {
+		if (o.cosine) trainer->set_rate(o.rate * 0.5 * (1 + std::cos(3.141592653589793 * double(epoch - 1) / double(o.epochs))));
 		train.shuffle(epoch);
 		double sum = 0, seconds = 0;
 		std::size_t seen = 0, steps = 0;
@@ -134,9 +141,11 @@ int main(int argc, char** argv) {
 	Options o;
 	std::vector<std::string> types;
 	bool scale_given = false;
+	int cosine = -1;                                     // -1: as the network has it
 	for (int i = 1; i < argc; ++i) {
 		const std::string a = argv[i];
 		if (a == "--fashion") { o.dataset = "FashionMNIST"; continue; }
+		if (a == "--cosine" || a == "--constant") { cosine = a == "--cosine"; continue; }
 		if (a.rfind("--", 0) != 0) { if (o.net.empty()) o.net = a; else types.push_back(a); continue; }
 		if (i + 1 == argc) return usage();
 		const char* const v = argv[++i];
@@ -150,6 +159,8 @@ int main(int argc, char** argv) {
 		else return usage();
 	}
 	if (types.empty()) return usage();
+	if (o.net == "resnet") o.dataset = "CIFAR10";
+	o.cosine = cosine < 0 ? o.net == "resnet" : cosine == 1;
 	std::vector<std::pair<const Known*, Options>> jobs;
 	for (const std::string& type : types) {
 		Options mine = o;
@@ -166,6 +177,9 @@ int main(int argc, char** argv) {
 		}
 		jobs.emplace_back(found, mine);
 	}
-	for (const auto& [k, options] : jobs) run(*k, options);
+	for (const auto& [k, options] : jobs) {
+		if (options.net == "resnet") run<Cifar>(*k, options);
+		else run<Dataset>(*k, options);
+	}
 	return 0;
 }

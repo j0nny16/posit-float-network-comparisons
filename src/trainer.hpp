@@ -13,13 +13,16 @@ struct Options {
 	unsigned seed = 42;
 	bool dynamic_loss_scale = false;                     // posits: a loss scale that follows the gradients
 	bool tensor_scale = false;                           // posits: one scale for every tensor
+	bool cosine = false;                                 // the rate falls from rate to 0 as half a cosine over the epochs, a step in every epoch
 };
 
-// Images one after the other, 28 x 28 each
+// Images one after the other, channels x side x side each: 1 x 28 x 28 for MNIST, 3 x 32 x 32 for CIFAR-10
 struct Batch {
 	std::vector<float> input, wanted;                    // wanted: the images without noise, for the autoencoders
-	std::vector<unsigned short> label;                   // for the classifier
-	std::size_t size() const { return input.size() / 784; }
+	std::vector<unsigned short> label;                   // for the classifiers
+	std::size_t channels = 1, side = 28;
+	std::size_t pixels() const { return channels * side * side; }
+	std::size_t size() const { return input.size() / pixels(); }
 };
 
 class Trainer {
@@ -30,5 +33,6 @@ public:
 	virtual Tested test(const Batch&) = 0;
 	virtual std::uint64_t digest() = 0;                  // a number for all bits of all parameters
 	virtual std::string note() const { return ""; }      // for the line of an epoch
+	virtual void set_rate(double) {}                     // the learning rate from the next step on
 	virtual void report() const {}
 };

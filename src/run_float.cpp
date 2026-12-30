@@ -1,5 +1,6 @@
 // run_float.cpp: the same networks with LibTorch, in float32, bfloat16 or float16, for comparison
 #include <torch/torch.h>
+#include "float_resnet.hpp"
 #include "start_values.hpp"
 #include "trainer.hpp"
 
@@ -42,6 +43,7 @@ struct ConvImpl : nn::Module {
 	nn::Conv2d conv1, conv2;
 	nn::ConvTranspose2d t_conv1, t_conv2;
 };
+using float_nets::ResnetImpl;
 
 template<class Net, bool classifies>
 class FloatTrainer : public Trainer {
@@ -52,7 +54,7 @@ public:
 
 	double train(const Batch& b) override {
 		net->train();
-		const Tensor output = net->forward(images(b.input));
+		const Tensor output = net->forward(images(b.input, b));
 		const Tensor loss = loss_of(output, b, torch::kMean);
 		optimizer.zero_grad();
 		loss.backward();
@@ -62,13 +64,16 @@ public:
 	Tested test(const Batch& b) override {
 		const torch::NoGradGuard none;
 		net->eval();
-		const Tensor output = net->forward(images(b.input));
+		const Tensor output = net->forward(images(b.input, b));
 		Tested r;
 		r.loss = loss_of(output, b, torch::kSum).to(torch::kFloat32).template item<float>();
 		if constexpr (classifies) r.correct = std::size_t(output.argmax(1).eq(labels(b)).sum().template item<std::int64_t>());
 		const Tensor x = output.to(torch::kCPU, torch::kFloat32).contiguous();
 		r.output.assign(x.template data_ptr<float>(), x.template data_ptr<float>() + x.numel());
 		return r;
+	}
+	void set_rate(double rate) override {
+		for (auto& group : optimizer.param_groups()) static_cast<torch::optim::AdamOptions&>(group.options()).lr(rate);
 	}
 	std::uint64_t digest() override {
 		std::uint64_t h = 14695981039346656037ull;
@@ -91,18 +96,18 @@ private:
 		const torch::NoGradGuard none;
 		std::vector<std::vector<std::int64_t>> shapes;
 		for (const Tensor& p : n->parameters()) shapes.push_back(p.sizes().vec());
-		const auto values = start_values(shapes, o.seed);
+		const auto values = start_values(shapes, o.seed, !std::is_same_v<Net, ResnetImpl>);
 		std::size_t i = 0;
 		for (Tensor& p : n->parameters()) { p.copy_(torch::tensor(values[i]).reshape(p.sizes())); ++i; }
 		n->to(device, kind);
 		return n;
 	}
-	Tensor images(const std::vector<float>& x) const { return torch::tensor(x).reshape({ -1, 1, 28, 28 }).to(device, kind); }
+	Tensor images(const std::vector<float>& x, const Batch& b) const { return torch::tensor(x).reshape({ -1, std::int64_t(b.channels), std::int64_t(b.side), std::int64_t(b.side) }).to(device, kind); }
 	Tensor labels(const Batch& b) const { return torch::tensor(std::vector<std::int64_t>(b.label.begin(), b.label.end())).to(device); }
 	template<class Reduction> Tensor loss_of(const Tensor& output, const Batch& b, Reduction reduction) const {
 		namespace f = torch::nn::functional;
 		if constexpr (classifies) return f::cross_entropy(output.to(torch::kFloat32), labels(b), f::CrossEntropyFuncOptions().reduction(reduction));
-		else return f::mse_loss(output, images(b.wanted).reshape_as(output), f::MSELossFuncOptions().reduction(reduction));
+		else return f::mse_loss(output, images(b.wanted, b).reshape_as(output), f::MSELossFuncOptions().reduction(reduction));
 	}
 	torch::Dtype kind;
 	torch::Device device;
@@ -115,5 +120,6 @@ std::unique_ptr<Trainer> make_float(const Options& o) {
 	if (o.net == "classify") return std::make_unique<FloatTrainer<ClassifyImpl, true>>(o);
 	if (o.net == "fc") return std::make_unique<FloatTrainer<FcImpl, false>>(o);
 	if (o.net == "conv") return std::make_unique<FloatTrainer<ConvImpl, false>>(o);
+	if (o.net == "resnet") return std::make_unique<FloatTrainer<ResnetImpl, true>>(o);
 	return nullptr;
 }

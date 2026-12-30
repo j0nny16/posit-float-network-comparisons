@@ -2,7 +2,7 @@
 // Needs positnn/rounded of PositNN. This emulates formats, so its times say nothing about them.
 //
 // Types: emu_<weights>-<activations>-<gradients>, or emu_<one format for all>, with the names of rounded/formats.hpp,
-// and then any of
+// or bfloat16 and float16 (rounded to nearest, with subnormals; float16 becomes infinite beyond 65504), and then any of
 //   +forward     only the forward pass is rounded
 //   +random      gradients are rounded up or down at random
 //   +ends        the first and the last layer stay in float32
@@ -15,6 +15,8 @@
 #include "../nets/classify.hpp"
 #include "../nets/conv.hpp"
 #include "../nets/fc.hpp"
+#include "../nets/resnet.hpp"
+#include "halves.hpp"
 #include "start_values.hpp"
 #include "trainer.hpp"
 
@@ -27,6 +29,7 @@ std::vector<std::string> split(const std::string& s, char at) {
 	return parts;
 }
 std::shared_ptr<rounded::Scheme> parse_scheme(const Options& o) {
+	add_halves();
 	auto scheme = std::make_shared<rounded::Scheme>();
 	const std::vector<std::string> parts = split(o.type.substr(4), '+'), formats = split(parts[0], '-');
 	if (formats.size() != 1 && formats.size() != 3) throw std::invalid_argument(o.type + ": one format, or three for weights, activations and gradients");
@@ -52,7 +55,7 @@ public:
 	}
 	double train(const Batch& b) override {
 		net.train();
-		const StdTensor<float> output = net.forward(images(b.input));
+		const StdTensor<float> output = net.forward(images(b));
 		StdTensor<float> delta(output.shape());
 		const double loss = loss_of(output, b, &delta) / double(b.size());
 		for (float& x : delta) x *= float(scale);
@@ -63,7 +66,7 @@ public:
 	}
 	Tested test(const Batch& b) override {
 		net.eval();
-		StdTensor<float> output = net.forward(images(b.input));
+		StdTensor<float> output = net.forward(images(b));
 		Tested r;
 		r.loss = loss_of(output, b, nullptr) * (classifies ? 1.0 : 784.0);
 		if constexpr (classifies) {
@@ -81,6 +84,7 @@ public:
 		}
 		return h;
 	}
+	void set_rate(double rate) override { optimizer.options().learning_rate = rate; }
 	void report() const override {
 		std::printf("bits per number, with scales: weights %.3f, activations %.3f, gradients %.3f\n", scheme->weights.bits_per_number(), scheme->activations.bits_per_number(), scheme->gradients.bits_per_number());
 	}
@@ -91,15 +95,15 @@ private:
 		auto& parameters = net.parameters();
 		std::vector<std::vector<std::size_t>> shapes;
 		for (auto const& p : parameters) shapes.push_back(p.weight.shape());
-		const auto values = start_values(shapes, o.seed);
+		const auto values = start_values(shapes, o.seed, !std::is_same_v<Net<Floats>, Resnet<Floats>>);
 		for (std::size_t n = 0; n < values.size(); ++n) std::copy(values[n].begin(), values[n].end(), parameters[n].weight.begin());
 		return parameters;
 	}
 	static constexpr bool flat = std::is_same_v<Net<Floats>, Fc<Floats>>;
-	static StdTensor<float> images(const std::vector<float>& x) {
-		const std::size_t n = x.size() / 784;
-		StdTensor<float> t = flat ? StdTensor<float>({ n, 784 }) : StdTensor<float>({ n, 1, 28, 28 });
-		std::copy(x.begin(), x.end(), t.begin());
+	static StdTensor<float> images(const Batch& b) {
+		const std::size_t n = b.size();
+		StdTensor<float> t = flat ? StdTensor<float>({ n, b.pixels() }) : StdTensor<float>({ n, b.channels, b.side, b.side });
+		std::copy(b.input.begin(), b.input.end(), t.begin());
 		return t;
 	}
 	// the sum over the images, and the gradient for each: cross entropy, or the mean square of the 784 errors, as in LibTorch
@@ -135,5 +139,6 @@ std::unique_ptr<Trainer> make_rounded(const Options& o) {
 	if (o.net == "classify") return std::make_unique<RoundedTrainer<Classify, true>>(o);
 	if (o.net == "fc") return std::make_unique<RoundedTrainer<Fc, false>>(o);
 	if (o.net == "conv") return std::make_unique<RoundedTrainer<Conv, false>>(o);
+	if (o.net == "resnet") return std::make_unique<RoundedTrainer<Resnet, true>>(o);
 	return nullptr;
 }

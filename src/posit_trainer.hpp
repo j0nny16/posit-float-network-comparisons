@@ -5,6 +5,7 @@
 #include <universal/number/posit/posit.hpp>
 #include <positnn/positnn>
 #include "../nets/fc.hpp"
+#include "../nets/resnet.hpp"
 #include "start_values.hpp"
 #include "trainer.hpp"
 #include "types.hpp"
@@ -22,7 +23,7 @@ public:
 
 	double train(const Batch& b) override {
 		net.train();
-		const StdTensor<F> output = net.forward(images(b.input));
+		const StdTensor<F> output = net.forward(images(b));
 		const auto step = [&](auto&& loss) {
 			optimizer.zero_grad();
 			if (scaler) {
@@ -48,7 +49,7 @@ public:
 
 	Tested test(const Batch& b) override {
 		net.eval();
-		const StdTensor<F> out = net.forward(images(b.input));
+		const StdTensor<F> out = net.forward(images(b));
 		return tensor_scale ? tested(scale::plain<O>(out), b) : tested(out, b);
 	}
 
@@ -79,6 +80,7 @@ public:
 	}
 
 	std::string note() const override { return scaler ? "  loss scale 2^" + std::to_string(scaler->exponent()) : ""; }
+	void set_rate(double rate) override { optimizer.options().learning_rate = rate; }
 
 
 private:
@@ -87,7 +89,7 @@ private:
 		auto& parameters = net.parameters();
 		std::vector<std::vector<std::size_t>> shapes;
 		for (auto const& p : parameters) shapes.push_back(p.weight.shape());
-		const auto values = start_values(shapes, o.seed);
+		const auto values = start_values(shapes, o.seed, !std::is_same_v<Net<T>, Resnet<T>>);
 		std::size_t n = 0;
 		for (auto& p : parameters) {
 			for (std::size_t i = 0; i < p.weight.size(); ++i) p.weight[i] = O(values[n][i]);
@@ -101,10 +103,10 @@ private:
 		parallel_blocks(from.size(), 4096, 64, [&](std::size_t first, std::size_t end) { for (std::size_t i = first; i < end; ++i) to[i] = V(from[i]); });
 	}
 	static constexpr bool flat = std::is_same_v<Net<T>, Fc<T>>;
-	static StdTensor<F> images(const std::vector<float>& x) {
-		const std::size_t n = x.size() / 784;
-		StdTensor<F> t = flat ? StdTensor<F>({ n, 784 }) : StdTensor<F>({ n, 1, 28, 28 });
-		convert(x, t);
+	static StdTensor<F> images(const Batch& b) {
+		const std::size_t n = b.size();
+		StdTensor<F> t = flat ? StdTensor<F>({ n, b.pixels() }) : StdTensor<F>({ n, b.channels, b.side, b.side });
+		convert(b.input, t);
 		return t;
 	}
 	template<class V> static StdTensor<V> like(const std::vector<float>& x, const StdTensor<V>& other) {
