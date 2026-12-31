@@ -109,6 +109,9 @@ bash tools/fetch.sh stories                                        # 83 MB, once
 cmake --build build --target story -j 8
 build/story float32 posit12_1 mxfp8 posit8_0m                      # rounds the inputs of the linear layers and their weights
 build/story --everywhere float32 bfloat16 posit12_1                # rounds every number, only for formats without scales
+# a model of real text, SmolLM2-135M; the files come from Hugging Face, the head of tools/smollm.py tells which
+python3 tools/smollm.py <folder> <text> smol 40 256
+build/story float32 posit12_1 --model smol.bin --ids smol.ids --theta 100000
 ```
 
 ## Many runs, also on computers that may be taken away
@@ -206,7 +209,7 @@ python3 tools/gan_report.py run
 ```bash
 cmake --build build --target coordinates -j 8
 build/coordinates image float32 posit16_1 posit8_1                 # a picture, learned by sine activations (SIREN)
-build/coordinates heat float32 posit32_2 float64                   # the heat equation (PINN). Also: plate, convection
+build/coordinates heat float32 posit32_2 float64                   # the heat equation (PINN). Also: plate, convection, burgers, helmholtz, reaction
 build/coordinates image posit8_1-posit10_1-posit12_1-posit16_1     # a format for every role
 python3 tools/coordinates_table.py results/coordinates/*.csv       # means over all seeds
 ```

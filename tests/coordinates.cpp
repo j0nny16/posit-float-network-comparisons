@@ -26,7 +26,8 @@ static std::vector<Case> cases() {
 	Shape tanh, sine;
 	tanh.width = 13; tanh.hidden = 3;
 	sine.width = 13; sine.hidden = 2; sine.activation = Activation::sine; sine.omega = sine.first_omega = 3;
-	return { { "image", sine }, { "image", tanh }, { "heat", tanh }, { "heat", sine }, { "plate", tanh }, { "plate", sine }, { "convection", tanh }, { "convection", sine } };
+	return { { "image", sine }, { "image", tanh }, { "heat", tanh }, { "heat", sine }, { "plate", tanh }, { "plate", sine }, { "convection", tanh }, { "convection", sine },
+		{ "burgers", tanh }, { "burgers", sine }, { "helmholtz", tanh }, { "helmholtz", sine }, { "reaction", tanh }, { "reaction", sine } };
 }
 static ProblemOptions options(const char* name) { ProblemOptions o; o.name = name; o.points = 9; o.coefficient = std::string(name) == "heat" ? 0.3 : 2; o.border = 1.7; return o; }
 
@@ -56,7 +57,9 @@ struct Reference {
 		if (p.rows.inner) {
 			Tensor a = points.slice(0, 0, std::int64_t(p.rows.inner)).select(1, 0).clone().set_requires_grad(true), b = points.slice(0, 0, std::int64_t(p.rows.inner)).select(1, 1).clone().set_requires_grad(true);
 			const Tensor u = net(torch::stack({ a, b }, 1)).squeeze(1), ua = by(u, a), ub = by(u, b);
-			const Tensor r = p.name == "heat" ? ub - 0.3 * by(ua, a) : p.name == "plate" ? by(ua, a) + by(ub, b) : ub + 2 * ua;
+			const Tensor r = p.name == "heat" ? ub - 0.3 * by(ua, a) : p.name == "plate" ? by(ua, a) + by(ub, b) : p.name == "convection" ? ub + 2 * ua
+				: p.name == "burgers" ? ub + u * ua - 2 * by(ua, a) : p.name == "reaction" ? ub - 2 * u * (1 - u)
+				: by(ua, a) + by(ub, b) + u - (1 - 5 * M_PI * M_PI) * torch::sin(M_PI * a.detach()) * torch::sin(2 * M_PI * b.detach());
 			sum = sum + r.square().mean();
 		}
 		const Tensor u = net(points).squeeze(1);

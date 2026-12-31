@@ -4,6 +4,11 @@
 //
 //   story <format> [<format> ...] [--model data/stories/stories15M.bin] [--tokens data/stories/tokenizer.bin]
 //         [--text data/stories/TinyStoriesV2-GPT4-valid.txt] [--stories 100] [--everywhere] [--write 100] [--threads 6]
+//         [--ids file] [--theta 10000]
+//
+// --ids: tokens instead of a text, for models with another vocabulary. As many int32 for every sequence as the model says
+// for its longest one, the first of them begins the text and is not told. --theta: the base of RoPE. tools/smollm.py
+// makes both files from SmolLM2.
 //
 // Formats: float32 and the names of rounded/formats.hpp in PositNN (posit16_1, posit8_2t, posit4_0m, mxfp4, nvfp4 ...),
 // bfloat16 and float16. <weights>-<activations> gives each its own format, for example posit4_0m-posit8_1t.
@@ -22,6 +27,7 @@
 #include <fstream>
 #include <filesystem>
 #include <sstream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -40,6 +46,7 @@ struct Model {
 	bool shared = true;                                   // the output layer is the embedding
 	std::vector<float> all;
 	std::size_t embedding = 0, rms_att = 0, wq = 0, wk = 0, wv = 0, wo = 0, rms_ffn = 0, w1 = 0, w2 = 0, w3 = 0, rms_final = 0, cls = 0;
+	double theta = 10000;                                 // of RoPE
 	int kv_dim() const { return c.dim * c.kv_heads / c.heads; }
 	int head() const { return c.dim / c.heads; }
 	const float* at(std::size_t i) const { return all.data() + i; }
@@ -204,13 +211,30 @@ struct State {
 	}
 };
 
+// The sum of products in double, taken in 16 parts at once
+double dot(const float* a, const float* b, int n) {
+	typedef float Four __attribute__((vector_size(16), aligned(4), may_alias));
+	typedef double Wide __attribute__((vector_size(32)));
+	Wide part[4] = {};
+	const auto at = [](const float* p) { return __builtin_convertvector(*reinterpret_cast<const Four*>(p), Wide); };
+	int j = 0;
+	for (; j + 16 <= n; j += 16) {
+		part[0] += at(a + j) * at(b + j);
+		part[1] += at(a + j + 4) * at(b + j + 4);
+		part[2] += at(a + j + 8) * at(b + j + 8);
+		part[3] += at(a + j + 12) * at(b + j + 12);
+	}
+	const Wide all = (part[0] + part[1]) + (part[2] + part[3]);
+	double sum = (all[0] + all[1]) + (all[2] + all[3]);
+	for (; j < n; ++j) sum += double(a[j]) * double(b[j]);
+	return sum;
+}
+
 // out = W x, with W[rows][n]
 void matmul(float* out, const float* x, const float* w, int n, int rows, const Rounding& r) {
 	for (int i = 0; i < rows; ++i) {
 		const float* const row = w + std::size_t(i) * std::size_t(n);
-		double sum = 0;
-		for (int j = 0; j < n; ++j) sum += double(row[j]) * double(x[j]);
-		out[i] = r.keep(sum);
+		out[i] = r.keep(dot(row, x, n));
 	}
 }
 
@@ -246,7 +270,7 @@ float* forward(const Model& m, const Rounding& r, State& s, int token, int pos) 
 		matmul(k, s.xb.data(), m.at(m.wk + L * dd * std::size_t(kv_dim)), dim, kv_dim, r);
 		matmul(v, s.xb.data(), m.at(m.wv + L * dd * std::size_t(kv_dim)), dim, kv_dim, r);
 		for (int i = 0; i < dim; i += 2) {
-			const double frequency = 1.0 / std::pow(10000.0, double(float(i % hs) / float(hs))), angle = double(pos) * frequency;
+			const double frequency = 1.0 / std::pow(m.theta, double(float(i % hs) / float(hs))), angle = double(pos) * frequency;
 			const double cosine = r.keep(std::cos(angle)), sine = r.keep(std::sin(angle));
 			for (int which = 0; which < (i < kv_dim ? 2 : 1); ++which) {
 				float* const vec = which == 0 ? s.q.data() : k;
@@ -260,8 +284,7 @@ float* forward(const Model& m, const Rounding& r, State& s, int token, int pos) 
 			float* const att = s.att.data() + std::size_t(h) * std::size_t(c.seq);
 			for (int t = 0; t <= pos; ++t) {
 				const float* const kt = s.key.data() + offset + std::size_t(t) * std::size_t(kv_dim) + std::size_t(h / kv_mul) * std::size_t(hs);
-				double score = 0;
-				for (int i = 0; i < hs; ++i) score += double(qh[i]) * double(kt[i]);
+				const double score = dot(qh, kt, hs);
 				att[t] = r.keep(score / std::sqrt(double(hs)));
 			}
 			softmax(att, pos + 1, r);
@@ -326,6 +349,8 @@ struct Result { double loss = 0; std::size_t tokens = 0, same = 0, finite = 0; }
 }
 
 int main(int argc, char** argv) {
+	std::string ids_name;
+	double theta = 10000;
 	std::string folder = std::string(PROJECT_FOLDER) + "/data/stories/", model_name = folder + "stories15M.bin", tokens_name = folder + "tokenizer.bin",
 		text_name = folder + "TinyStoriesV2-GPT4-valid.txt";
 	std::size_t count = 100, write = 100;
@@ -341,18 +366,33 @@ int main(int argc, char** argv) {
 		if (a == "--model") model_name = v;
 		else if (a == "--tokens") tokens_name = v;
 		else if (a == "--text") text_name = v;
+		else if (a == "--ids") ids_name = v;
+		else if (a == "--theta") theta = std::strtod(v.c_str(), nullptr);
 		else if (a == "--stories") count = std::strtoul(v.c_str(), nullptr, 10);
 		else if (a == "--write") write = std::strtoul(v.c_str(), nullptr, 10);
 		else if (a == "--threads") threads = unsigned(std::max(1l, std::strtol(v.c_str(), nullptr, 10)));
-		else stop("story <format> [<format> ...] [--model file] [--tokens file] [--text file] [--stories 100] [--everywhere] [--write 100] [--threads n]");
+		else stop("story <format> [<format> ...] [--model file] [--tokens file] [--text file] [--stories 100] [--everywhere] [--write 100] [--threads n] [--ids file] [--theta x]");
 	}
 	if (names.empty()) stop("story <format> [<format> ...]: float32, bfloat16, float16, posit16_1, posit8_2t, mxfp4, nvfp4, ... see the top of story.cpp");
 	add_halves();
-	const Model model = load(model_name);
-	const Tokenizer tokenizer(tokens_name, model.c.vocab);
+	Model model = load(model_name);
+	model.theta = theta;
+	std::optional<Tokenizer> tokenizer;
 	std::vector<std::vector<int>> sequences;
-	for (const std::string& s : stories(text_name, count)) {
-		std::vector<int> t = tokenizer.encode(s);
+	if (!ids_name.empty()) {
+		std::ifstream f(ids_name, std::ios::binary);
+		if (!f) stop("cannot open " + ids_name);
+		write = 0;
+		std::vector<int> t(std::size_t(model.c.seq));
+		while (sequences.size() < count && f.read(reinterpret_cast<char*>(t.data()), std::streamsize(t.size() * sizeof(int)))) {
+			for (const int id : t) if (id < 0 || id >= model.c.vocab) stop(ids_name + " does not belong to this model");
+			sequences.push_back(t);
+		}
+		if (sequences.empty()) stop(ids_name + " is too short");
+	}
+	else tokenizer.emplace(tokens_name, model.c.vocab);
+	if (tokenizer) for (const std::string& s : stories(text_name, count)) {
+		std::vector<int> t = tokenizer->encode(s);
 		t.insert(t.begin(), 1);
 		if (t.size() > std::size_t(model.c.seq)) t.resize(std::size_t(model.c.seq));
 		sequences.push_back(std::move(t));
@@ -413,13 +453,13 @@ int main(int argc, char** argv) {
 			State s(m);
 			int token = 1;
 			std::string text;
-			std::vector<int> prompt = tokenizer.encode("Once upon a time");
+			std::vector<int> prompt = tokenizer->encode("Once upon a time");
 			prompt.insert(prompt.begin(), 1);
 			for (std::size_t pos = 0; pos + 1 < std::size_t(m.c.seq) && pos < write; ++pos) {
 				const float* const logits = forward(m, r, s, token, int(pos));
 				const int next_token = pos + 1 < prompt.size() ? prompt[pos + 1] : most_likely(logits, m.c.vocab);
 				if (next_token == 1) break;
-				text += tokenizer.decode(token, next_token);
+				text += tokenizer->decode(token, next_token);
 				token = next_token;
 			}
 			std::printf("    %s\n", text.c_str());

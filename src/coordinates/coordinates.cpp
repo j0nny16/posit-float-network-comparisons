@@ -1,7 +1,7 @@
 // coordinates.cpp: trains networks that map coordinates to a value, in posits and floats with the same code:
 // pictures with sine activations (SIREN), and differential equations (PINN). See problems.hpp and network.hpp
 //
-//   coordinates <image|heat|plate|convection> <type> [<type> ...] [options]
+//   coordinates <image|heat|plate|convection|burgers|helmholtz|reaction> <type> [<type> ...] [options]
 //
 //   type: one format for all roles, or <forward>-<backward>-<gradient>-<optimizer>. Without arguments the program lists them
 //   --points n        per side of the grid of points                                  64 for a picture, otherwise 51
@@ -12,7 +12,7 @@
 //   --omega x         factor in the sine                                              30 for a picture, otherwise 1
 //   --adam n --rate x --lbfgs n     steps of Adam, then of L-BFGS                     1000 0.001 0, otherwise 0 0.001 2000
 //                     the rate of Adam falls to a hundredth of x, along a cosine
-//   --coefficient x   a or b of the equation                                          0.1 or 30
+//   --coefficient x   a or b of the equation                                          that of problems.hpp
 //   --border x        weight of the edges in the loss                                 1
 //   --picture file    a binary PGM instead of the test picture
 //   --seed n          of the first weights                                            42
@@ -167,7 +167,7 @@ int run(const Options& o, const std::string& type) {
 int main(int argc, char** argv) try {
 	std::vector<std::string> a(argv + 1, argv + argc), types;
 	if (a.size() < 2) {
-		std::printf("coordinates <image|heat|plate|convection> <type> [<type> ...] [options], see src/coordinates/coordinates.cpp\nA type is one of these formats, or four of them for forward-backward-gradient-optimizer:\n");
+		std::printf("coordinates <image|heat|plate|convection|burgers|helmholtz|reaction> <type> [<type> ...] [options], see src/coordinates/coordinates.cpp\nA type is one of these formats, or four of them for forward-backward-gradient-optimizer:\n");
 		for (const std::string& n : names_of_numbers()) std::printf("  %s\n", n.c_str());
 		return 2;
 	}
