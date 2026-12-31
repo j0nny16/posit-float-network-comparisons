@@ -4,11 +4,11 @@
 //
 //   story <format> [<format> ...] [--model data/stories/stories15M.bin] [--tokens data/stories/tokenizer.bin]
 //         [--text data/stories/TinyStoriesV2-GPT4-valid.txt] [--stories 100] [--everywhere] [--write 100] [--threads 6]
-//         [--ids file] [--theta 10000]
+//         [--ids file] [--theta 10000] [--each]
 //
 // --ids: tokens instead of a text, for models with another vocabulary. As many int32 for every sequence as the model says
 // for its longest one, the first of them begins the text and is not told. --theta: the base of RoPE. tools/smollm.py
-// makes both files from SmolLM2.
+// makes both files from SmolLM2. --each: prints the loss of every single sequence too, to see how much they scatter.
 //
 // Formats: float32 and the names of rounded/formats.hpp in PositNN (posit16_1, posit8_2t, posit4_0m, mxfp4, nvfp4 ...),
 // bfloat16 and float16. <weights>-<activations> gives each its own format, for example posit4_0m-posit8_1t.
@@ -204,16 +204,19 @@ Model rounded_model(const Model& m, const Rounding& r, unsigned threads) {
 	return out;
 }
 
-// What one sequence needs while it runs
+// So many positions of a text go through the model together: every matrix is then read once for all of them, not once for each
+constexpr int together = 32;
+
+// What one sequence needs while it runs. All but the keys and values once for every position that is computed together
 struct State {
 	std::vector<float> x, xb, xb2, hb, hb2, q, key, value, att, logits;
 	explicit State(const Model& m) {
-		const std::size_t d = std::size_t(m.c.dim), kv = std::size_t(m.kv_dim()), cache = std::size_t(m.c.layers) * std::size_t(m.c.seq) * kv;
+		const std::size_t T = std::size_t(together), d = T * std::size_t(m.c.dim), kv = std::size_t(m.kv_dim()), cache = std::size_t(m.c.layers) * std::size_t(m.c.seq) * kv;
 		x.resize(d); xb.resize(d); xb2.resize(d); q.resize(d);
-		hb.resize(std::size_t(m.c.hidden)); hb2.resize(std::size_t(m.c.hidden));
+		hb.resize(T * std::size_t(m.c.hidden)); hb2.resize(T * std::size_t(m.c.hidden));
 		key.resize(cache); value.resize(cache);
-		att.resize(std::size_t(m.c.heads) * std::size_t(m.c.seq));
-		logits.resize(std::size_t(m.c.vocab));
+		att.resize(std::size_t(m.c.seq));
+		logits.resize(T * std::size_t(m.c.vocab));
 	}
 };
 
@@ -236,11 +239,11 @@ double dot(const float* a, const float* b, int n) {
 	return sum;
 }
 
-// out = W x, with W[rows][n]
-void matmul(float* out, const float* x, const float* w, int n, int rows, const Rounding& r) {
+// out[t] = W x[t] for `count` positions, with W[rows][n]
+void matmul(float* out, const float* x, const float* w, int n, int rows, int count, const Rounding& r) {
 	for (int i = 0; i < rows; ++i) {
 		const float* const row = w + std::size_t(i) * std::size_t(n);
-		out[i] = r.keep(dot(row, x, n));
+		for (int t = 0; t < count; ++t) out[std::size_t(t) * std::size_t(rows) + std::size_t(i)] = r.keep(dot(row, x + std::size_t(t) * std::size_t(n), n));
 	}
 }
 
@@ -260,66 +263,73 @@ void softmax(float* x, int n, const Rounding& r) {
 	for (int i = 0; i < n; ++i) x[i] = r.keep(double(x[i]) / double(all));
 }
 
-// The logits after `token` at position `pos`, as forward() in run.c of llama2.c
-float* forward(const Model& m, const Rounding& r, State& s, int token, int pos) {
+// The logits after each of `count` tokens (at most `together`), the first of them at position `pos`, as forward() in run.c of llama2.c
+float* forward(const Model& m, const Rounding& r, State& s, const int* tokens, int count, int pos) {
 	const Config& c = m.c;
 	const int dim = c.dim, kv_dim = m.kv_dim(), kv_mul = c.heads / c.kv_heads, hs = m.head();
-	std::copy(m.at(m.embedding) + std::size_t(token) * std::size_t(dim), m.at(m.embedding) + std::size_t(token + 1) * std::size_t(dim), s.x.begin());
+	const std::size_t dd = std::size_t(dim), kk = std::size_t(kv_dim), hh = std::size_t(c.hidden), T = std::size_t(count);
+	for (std::size_t t = 0; t < T; ++t) std::copy_n(m.at(m.embedding) + std::size_t(tokens[t]) * dd, dd, s.x.begin() + std::ptrdiff_t(t * dd));
 	for (int l = 0; l < c.layers; ++l) {
-		const std::size_t L = std::size_t(l), dd = std::size_t(dim);
-		rmsnorm(s.xb.data(), s.x.data(), m.at(m.rms_att + L * dd), dim, r);
-		r.input(s.xb.data(), dd);
-		const std::size_t offset = L * std::size_t(c.seq) * std::size_t(kv_dim);
-		float* const k = s.key.data() + offset + std::size_t(pos) * std::size_t(kv_dim);
-		float* const v = s.value.data() + offset + std::size_t(pos) * std::size_t(kv_dim);
-		matmul(s.q.data(), s.xb.data(), m.at(m.wq + L * dd * dd), dim, dim, r);
-		matmul(k, s.xb.data(), m.at(m.wk + L * dd * std::size_t(kv_dim)), dim, kv_dim, r);
-		matmul(v, s.xb.data(), m.at(m.wv + L * dd * std::size_t(kv_dim)), dim, kv_dim, r);
-		for (int i = 0; i < dim; i += 2) {
-			const double frequency = 1.0 / std::pow(m.theta, double(float(i % hs) / float(hs))), angle = double(pos) * frequency;
+		const std::size_t L = std::size_t(l), offset = L * std::size_t(c.seq) * kk;
+		for (std::size_t t = 0; t < T; ++t) {
+			rmsnorm(&s.xb[t * dd], &s.x[t * dd], m.at(m.rms_att + L * dd), dim, r);
+			r.input(&s.xb[t * dd], dd);
+		}
+		float* const keys = s.key.data() + offset + std::size_t(pos) * kk;
+		matmul(s.q.data(), s.xb.data(), m.at(m.wq + L * dd * dd), dim, dim, count, r);
+		matmul(keys, s.xb.data(), m.at(m.wk + L * dd * kk), dim, kv_dim, count, r);
+		matmul(s.value.data() + offset + std::size_t(pos) * kk, s.xb.data(), m.at(m.wv + L * dd * kk), dim, kv_dim, count, r);
+		for (std::size_t t = 0; t < T; ++t) for (int i = 0; i < dim; i += 2) {
+			const double frequency = 1.0 / std::pow(m.theta, double(float(i % hs) / float(hs))), angle = double(pos + int(t)) * frequency;
 			const double cosine = r.keep(std::cos(angle)), sine = r.keep(std::sin(angle));
 			for (int which = 0; which < (i < kv_dim ? 2 : 1); ++which) {
-				float* const vec = which == 0 ? s.q.data() : k;
+				float* const vec = which == 0 ? &s.q[t * dd] : keys + t * kk;
 				const double a = vec[i], b = vec[i + 1];
 				vec[i] = r.keep(a * cosine - b * sine);
 				vec[i + 1] = r.keep(a * sine + b * cosine);
 			}
 		}
-		for (int h = 0; h < c.heads; ++h) {
-			const float* const qh = s.q.data() + h * hs;
-			float* const att = s.att.data() + std::size_t(h) * std::size_t(c.seq);
-			for (int t = 0; t <= pos; ++t) {
-				const float* const kt = s.key.data() + offset + std::size_t(t) * std::size_t(kv_dim) + std::size_t(h / kv_mul) * std::size_t(hs);
-				const double score = dot(qh, kt, hs);
-				att[t] = r.keep(score / std::sqrt(double(hs)));
+		for (std::size_t t = 0; t < T; ++t) {
+			const int here = pos + int(t);
+			for (int h = 0; h < c.heads; ++h) {
+				const float* const qh = &s.q[t * dd] + h * hs;
+				const std::size_t head = offset + std::size_t(h / kv_mul) * std::size_t(hs);
+				float* const att = s.att.data();
+				for (int u = 0; u <= here; ++u) {
+					const double score = dot(qh, s.key.data() + head + std::size_t(u) * kk, hs);
+					att[u] = r.keep(score / std::sqrt(double(hs)));
+				}
+				softmax(att, here + 1, r);
+				float* const out = &s.xb[t * dd] + h * hs;
+				for (int i = 0; i < hs; ++i) {
+					double sum = 0;
+					for (int u = 0; u <= here; ++u) sum += double(att[u]) * double(s.value[head + std::size_t(u) * kk + std::size_t(i)]);
+					out[i] = r.keep(sum);
+				}
 			}
-			softmax(att, pos + 1, r);
-			float* const out = s.xb.data() + h * hs;
-			for (int i = 0; i < hs; ++i) {
-				double sum = 0;
-				for (int t = 0; t <= pos; ++t) sum += double(att[t]) * double(s.value[offset + std::size_t(t) * std::size_t(kv_dim) + std::size_t(h / kv_mul) * std::size_t(hs) + std::size_t(i)]);
-				out[i] = r.keep(sum);
-			}
+			r.input(&s.xb[t * dd], dd);
 		}
-		r.input(s.xb.data(), dd);
-		matmul(s.xb2.data(), s.xb.data(), m.at(m.wo + L * dd * dd), dim, dim, r);
-		for (int i = 0; i < dim; ++i) s.x[std::size_t(i)] = r.keep(double(s.x[std::size_t(i)]) + double(s.xb2[std::size_t(i)]));
-		rmsnorm(s.xb.data(), s.x.data(), m.at(m.rms_ffn + L * dd), dim, r);
-		r.input(s.xb.data(), dd);
-		const std::size_t hh = std::size_t(c.hidden);
-		matmul(s.hb.data(), s.xb.data(), m.at(m.w1 + L * dd * hh), dim, c.hidden, r);
-		matmul(s.hb2.data(), s.xb.data(), m.at(m.w3 + L * dd * hh), dim, c.hidden, r);
-		for (std::size_t i = 0; i < hh; ++i) {
+		matmul(s.xb2.data(), s.xb.data(), m.at(m.wo + L * dd * dd), dim, dim, count, r);
+		for (std::size_t i = 0; i < T * dd; ++i) s.x[i] = r.keep(double(s.x[i]) + double(s.xb2[i]));
+		for (std::size_t t = 0; t < T; ++t) {
+			rmsnorm(&s.xb[t * dd], &s.x[t * dd], m.at(m.rms_ffn + L * dd), dim, r);
+			r.input(&s.xb[t * dd], dd);
+		}
+		matmul(s.hb.data(), s.xb.data(), m.at(m.w1 + L * dd * hh), dim, c.hidden, count, r);
+		matmul(s.hb2.data(), s.xb.data(), m.at(m.w3 + L * dd * hh), dim, c.hidden, count, r);
+		for (std::size_t i = 0; i < T * hh; ++i) {
 			const double a = s.hb[i];
 			s.hb[i] = r.keep(double(r.keep(a / (1.0 + std::exp(-a)))) * double(s.hb2[i]));
 		}
-		r.input(s.hb.data(), hh);
-		matmul(s.xb.data(), s.hb.data(), m.at(m.w2 + L * hh * dd), c.hidden, dim, r);
-		for (int i = 0; i < dim; ++i) s.x[std::size_t(i)] = r.keep(double(s.x[std::size_t(i)]) + double(s.xb[std::size_t(i)]));
+		for (std::size_t t = 0; t < T; ++t) r.input(&s.hb[t * hh], hh);
+		matmul(s.xb.data(), s.hb.data(), m.at(m.w2 + L * hh * dd), c.hidden, dim, count, r);
+		for (std::size_t i = 0; i < T * dd; ++i) s.x[i] = r.keep(double(s.x[i]) + double(s.xb[i]));
 	}
-	rmsnorm(s.x.data(), s.x.data(), m.at(m.rms_final), dim, r);
-	r.input(s.x.data(), std::size_t(dim));
-	matmul(s.logits.data(), s.x.data(), m.at(m.cls), dim, c.vocab, r);
+	for (std::size_t t = 0; t < T; ++t) {
+		rmsnorm(&s.x[t * dd], &s.x[t * dd], m.at(m.rms_final), dim, r);
+		r.input(&s.x[t * dd], dd);
+	}
+	matmul(s.logits.data(), s.x.data(), m.at(m.cls), dim, c.vocab, count, r);
 	return s.logits.data();
 }
 
@@ -361,11 +371,12 @@ int main(int argc, char** argv) {
 		text_name = folder + "TinyStoriesV2-GPT4-valid.txt";
 	std::size_t count = 100, write = 100;
 	unsigned threads = std::max(1u, std::thread::hardware_concurrency() / 2);
-	bool everywhere = false;
+	bool everywhere = false, each = false;
 	std::vector<std::string> names;
 	for (int i = 1; i < argc; ++i) {
 		const std::string a = argv[i];
 		if (a == "--everywhere") { everywhere = true; continue; }
+		if (a == "--each") { each = true; continue; }
 		if (a.rfind("--", 0) != 0) { names.push_back(a); continue; }
 		if (i + 1 == argc) stop("a value is missing after " + a);
 		const std::string v = argv[++i];
@@ -377,7 +388,7 @@ int main(int argc, char** argv) {
 		else if (a == "--stories") count = std::strtoul(v.c_str(), nullptr, 10);
 		else if (a == "--write") write = std::strtoul(v.c_str(), nullptr, 10);
 		else if (a == "--threads") threads = unsigned(std::max(1l, std::strtol(v.c_str(), nullptr, 10)));
-		else stop("story <format> [<format> ...] [--model file] [--tokens file] [--text file] [--stories 100] [--everywhere] [--write 100] [--threads n] [--ids file] [--theta x]");
+		else stop("story <format> [<format> ...] [--model file] [--tokens file] [--text file] [--stories 100] [--everywhere] [--write 100] [--threads n] [--ids file] [--theta x] [--each]");
 	}
 	if (names.empty()) stop("story <format> [<format> ...]: float32, bfloat16, float16, posit16_1, posit8_2t, mxfp4, nvfp4, ... see the top of story.cpp");
 	add_halves();
@@ -427,8 +438,11 @@ int main(int argc, char** argv) {
 			for (std::size_t k; (k = next++) < sequences.size();) {
 				const std::vector<int>& t = sequences[k];
 				Result& out = results[k];
+				const float* all = nullptr;
 				for (std::size_t pos = 0; pos + 1 < t.size(); ++pos) {
-					const float* const logits = forward(m, r, s, t[pos], int(pos));
+					const std::size_t part = pos % std::size_t(together);
+					if (part == 0) all = forward(m, r, s, &t[pos], int(std::min(std::size_t(together), t.size() - 1 - pos)), int(pos));
+					const float* const logits = all + part * std::size_t(m.c.vocab);
 					double most = logits[0], sum = 0;
 					for (int i = 1; i < m.c.vocab; ++i) most = std::fmax(most, double(logits[i]));
 					for (int i = 0; i < m.c.vocab; ++i) sum += std::exp(double(logits[i]) - most);
@@ -449,6 +463,11 @@ int main(int argc, char** argv) {
 		std::printf("%-26s loss %.4f  (%+.4f)  perplexity %7.3f  same next token as float32 %6.2f %%  %.0f s\n", r.name.c_str(), loss, loss - reference_loss, std::exp(loss),
 			100.0 * double(all.same) / double(all.tokens), seconds);
 		if (all.finite != all.tokens) std::printf("    %zu of %zu losses are not finite\n", all.tokens - all.finite, all.tokens);
+		if (each) {
+			std::printf("    each");
+			for (const Result& x : results) std::printf(" %.5f", x.finite == x.tokens ? x.loss / double(x.tokens) : NAN);
+			std::printf("\n");
+		}
 		std::fflush(stdout);
 		const bool fresh = !std::filesystem::exists(table);
 		std::ofstream f(table, std::ios::app);
@@ -462,7 +481,7 @@ int main(int argc, char** argv) {
 			std::vector<int> prompt = tokenizer->encode("Once upon a time");
 			prompt.insert(prompt.begin(), 1);
 			for (std::size_t pos = 0; pos + 1 < std::size_t(m.c.seq) && pos < write; ++pos) {
-				const float* const logits = forward(m, r, s, token, int(pos));
+				const float* const logits = forward(m, r, s, &token, 1, int(pos));
 				const int next_token = pos + 1 < prompt.size() ? prompt[pos + 1] : most_likely(logits, m.c.vocab);
 				if (next_token == 1) break;
 				text += tokenizer->decode(token, next_token);

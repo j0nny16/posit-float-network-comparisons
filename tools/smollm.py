@@ -5,11 +5,10 @@
 
 writes <output>.bin and <output>.ids: <parts> pieces of the text, spread over it evenly, each of <length> int32 with the
 token 0 in front. Then: build/story <formats> --model <output>.bin --ids <output>.ids --theta 100000
-Needs numpy and tokenizers (0.21; 1.0 has another interface). The weights come in bfloat16, so bfloat16 does not change them.
+With - for the text only <output>.bin. Needs numpy, and for a text tokenizers (0.21; 1.0 has another interface). The weights come in bfloat16, so bfloat16 does not change them.
 Checked: the same mean loss as with transformers.
 """
 import json,struct,sys,numpy as np
-from tokenizers import Tokenizer
 folder,text,out,parts,length=sys.argv[1],sys.argv[2],sys.argv[3],int(sys.argv[4]),int(sys.argv[5])
 c=json.load(open(folder+'/config.json')); d,h,L,H,K,V=(c[k] for k in('hidden_size','intermediate_size','num_hidden_layers','num_attention_heads','num_key_value_heads','vocab_size'))
 raw=open(folder+'/model.safetensors','rb').read(); n=struct.unpack('<Q',raw[:8])[0]; head=json.loads(raw[8:8+n]); print({v['dtype'] for k,v in head.items() if k!='__metadata__'},len(head))
@@ -28,6 +27,8 @@ with open(out+'.bin','wb') as f:
         for l in range(L):
             x=t(p%l+name+'.weight'); w(turned(x,fix) if fix else x)
     w(t('model.norm.weight')); w(np.zeros(length*(d//H)))
+if text=='-': sys.exit()
+from tokenizers import Tokenizer
 tok=Tokenizer.from_file(folder+'/tokenizer.json'); ids=tok.encode(open(text).read()).ids; print(len(ids),'tokens in the text')
 step=len(ids)//parts
 np.array([[0]+ids[i*step:i*step+length-1] for i in range(parts)],'<i4').tofile(out+'.ids'); print(parts,'x',length)
