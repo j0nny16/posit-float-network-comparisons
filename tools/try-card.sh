@@ -20,7 +20,7 @@ unset POSIT_USE FLOAT_USE POSIT_REPORT POSIT_THREADS OMP_NUM_THREADS
 echo "== posit-tune"
 [ -s build/posit-tune.txt ] && grep -q '^card ' build/posit-tune.txt || build/posit-tune --card > "$out/posit-tune.txt" 2>&1
 [ ! -s "$out/posit-tune.txt" ] || grep -E "^(Card|Kernels|Fastest)|used|wrong" "$out/posit-tune.txt"
-cp build/posit-tune.txt "$out/settings.txt" 2> /dev/null
+cp build/posit-tune.txt "$out/settings.txt" 2> /dev/null      # and back after every way, so that all have the same settings
 grep -q '^card ' build/posit-tune.txt 2> /dev/null || { echo "posit-tune finds no card, so no way can work. See $out/posit-tune.txt"; exit 1; }
 
 # start <way> <compare|gan> <file> <argument>...: runs the program that way, with the variables in "with"
@@ -54,7 +54,7 @@ table=$(printf '%-10s %-14s %-24s %-24s %-24s %-24s %s' way "sees the card" "cla
 table+=$'\n'$(printf '%-10s %-14s %-24s %-24s %-24s %-24s %s' processor - "$(seconds "$out/processor-classify-posit16_2.txt") s" "$(seconds "$out/processor-classify-posit8_2.txt") s" \
 	"$(per_batch "$out/processor-gan-posit16_2.txt")" "$(per_batch "$out/processor-gan-posit8_2.txt")" -)
 works=
-for way in plain separate preload own; do
+for way in plain separate preload own quiet; do
 	echo "== $way"
 	with=()
 	if start $way compare "$way-cards.txt" --cards; then sees=yes; else sees=no; fi
@@ -78,8 +78,9 @@ for way in plain separate preload own; do
 	else cells=(- - - -) fine=0; fi
 	table+=$'\n'$(printf '%-10s %-14s %-24s %-24s %-24s %-24s %s' $way $sees "${cells[@]}" "$float")
 	[ $fine = 0 ] || works="$works $way"
+	cp "$out/settings.txt" build/posit-tune.txt
 done
-# "preload" and "own" keep LibTorch and with it the judge, but only if its floats go on working there
+# "preload", "own" and "quiet" keep LibTorch and with it the judge, but only if its floats go on working there
 for way in $works; do
 	[ -s build/card-way ] || [ $way = separate ] || ! grep -q "returned 0" "$out/$way-gan-float32.txt" || echo $way > build/card-way
 done

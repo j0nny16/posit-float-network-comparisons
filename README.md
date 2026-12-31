@@ -18,7 +18,7 @@ cd posit-float-network-comparisons && bash gan.sh
 ```
 
 This fetches the libraries and MNIST, builds everything, and trains the GAN in `float32`, `bfloat16`, `float16`, `posit<16,2>` and
-`posit<8,2>`, 100 epochs each. The floats run on a card of NVIDIA, or in `float32` only on the processor. The posits first run for
+`posit<8,2>`, 100 epochs each. The floats run on a card of NVIDIA or AMD, or in `float32` only on the processor. The posits first run for
 20 epochs, then up to 100, so that a first result is there early. That takes hours; Ctrl+C stops it at any time, and the same command
 goes on after the last complete epoch.
 
@@ -32,7 +32,7 @@ goes on after the last complete epoch.
 The folder `gan-results` then holds `report.html` (times, curves and images of all types on one page), `gan.csv`, the images of every epoch,
 a log and a description of the computer. `gan-results.tar.gz` is the same in one file. The states for going on are in `gan-states`.
 
-You need git, a C++ compiler, make, curl and unzip, and 9 GB of free space with a card of NVIDIA. Nothing is installed and sudo is not needed:
+You need git, a C++ compiler, make, curl and unzip, and 9 GB of free space with a card of NVIDIA, 25 GB with one of AMD. Nothing is installed and sudo is not needed:
 missing parts (LibTorch, CMake, on Arch Linux also NVIDIA's OpenCL driver) go to this folder.
 
 ## Build it for other experiments
@@ -41,16 +41,17 @@ missing parts (LibTorch, CMake, on Arch Linux also NVIDIA's OpenCL driver) go to
 bash build.sh --libtorch
 ```
 
-This ends with `posit-tune`. Without `--libtorch` there are only the networks in posits. `--libtorch cpu`, `cuda` or `rocm` chooses the version
-of LibTorch. The one for ROCm (6.4) computes floats on a Radeon RX 7900 XTX, but it can hide the card from posits, see below.
+This ends with `posit-tune`. Without `--libtorch` there are only the networks in posits. `tools/find-card.sh` finds the card (NVIDIA or AMD, not the
+graphics in the processor) and the LibTorch for it, and says what is in the way, if anything. `--libtorch cpu`, `cuda` or `rocm` chooses by hand.
 
 Posits use a graphics card as soon as there is an OpenCL driver: `opencl-nvidia` (Arch), and for AMD `rocm-opencl-icd` (newer Ubuntu; on 24.04 ROCm from AMD),
 `rocm-opencl-runtime` (Arch) or `rocm-opencl` (Fedora). With AMD the user has to be in the groups `render` and `video`. `clinfo -l`
 must show the card.
 
-If `posit-tune` finds a card of AMD and `build/compare --cards` does not: LibTorch brings an older ROCm, and OpenCL of the system gets the wrong
-libraries. `tools/try-card.sh` tries several ways around it and shows a table, `tools/on-card.sh found compare ...` then starts a program in the
-best one. On cards of AMD, `build/compare-posits` and `build/gan-posits` are the same programs without LibTorch.
+LibTorch for AMD brings a ROCm (6.4) of its own, which hides the card from OpenCL. So on these computers there are also `build/compare-posits` and
+`build/gan-posits`, the same programs without LibTorch, and `compare` and `gan` hand over to them when all types are posits. This was tried on a
+Radeon RX 7900 XTX. What is lost is the judge for the images of the GAN in posits. `tools/try-card.sh` tries other ways, some of which keep it, and
+shows a table; `tools/on-card.sh found gan ...` then starts a program in the best one.
 
 ## How the fastest settings are found
 
@@ -67,6 +68,7 @@ that differs is not used any more. No approximations are switched on.
 | Variable | Effect |
 |---|---|
 | `POSIT_USE=cpu` or `gpu` | only the processor, or everything on the card |
+| `POSIT_SEPARATE=0` | cards of AMD: `compare` and `gan` do not hand over to the programs without LibTorch |
 | `POSIT_OPENCL=own` | OpenCL gets a copy of its libraries for itself, see `tools/on-card.sh` |
 | `POSIT_THREADS=8` | a fixed number of threads |
 | `POSIT_REPORT=1` | shows both times of every layer at the end |

@@ -21,6 +21,7 @@
 #include "gan.hpp"
 #include "judge.hpp"
 #include "png.hpp"
+#include "separate.hpp"
 
 #define RUN(type, make) std::unique_ptr<Gan> make(const GanOptions&);
 #include "gans.inc"
@@ -181,6 +182,7 @@ int main(int argc, char** argv) {
 	}
 	if (types.empty() || o.channels < 2 || o.channels % 2 != 0) return usage();
 	for (const std::string& t : types) if (known().count(t) == 0) { std::fprintf(stderr, "There is no %s here\n", t.c_str()); return usage(); }
+	hand_over_posits(argv, types);
 	Options d;
 	d.net = "gan";
 	d.dataset = o.dataset;

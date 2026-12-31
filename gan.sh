@@ -62,13 +62,15 @@ trap 'finish "The script ended unexpectedly." 1' EXIT
 
 say ""
 say "######## $(date '+%Y-%m-%d %H:%M'), $cores threads, $([ $card = 1 ] && echo "with the graphics card" || echo "without a graphics card")"
-nvidia=0; [ -r /proc/driver/nvidia/version ] && nvidia=1
+kind=$(bash tools/find-card.sh card)
+nvidia=0; [ "$kind" = nvidia ] && nvidia=1
 {
 	(. /etc/os-release 2> /dev/null && echo "System     ${PRETTY_NAME:-unknown}")
 	echo "Kernel     $(uname -sr) $(uname -m)"
 	echo "Processor  $(sed -n 's/^model name[^:]*: *//p' /proc/cpuinfo | head -n 1), $(nproc) threads"
 	echo "Memory     $(awk '/MemTotal/ { printf "%.1f", $2 / 1048576 }' /proc/meminfo) GB"
 	[ $nvidia = 1 ] && echo "Card       $(timeout 20 nvidia-smi --query-gpu=name,driver_version,memory.total,power.limit --format=csv,noheader 2>&1 | head -n 1)"
+	[ "$kind" = amd ] && echo "Card       AMD $(bash tools/find-card.sh chip), $(bash tools/find-card.sh memory) GB"
 	echo "Compiler   $( (g++ --version || c++ --version) 2> /dev/null | head -n 1)"
 } > "$results/computer.txt"
 cat "$results/computer.txt"
@@ -83,7 +85,10 @@ export CUDA_CACHE_PATH="$PWD/build/cache" POSIT_THREADS=$cores OMP_NUM_THREADS=$
 export OMP_WAIT_POLICY=passive                            # threads that wait sleep: much faster when others use the processor
 visible() {
 	timeout 60 build/posit-tune --list > build/cards.txt 2>&1 || return 1
-	[ $nvidia = 0 ] || grep -qi nvidia build/cards.txt
+	case $kind in
+		nvidia) grep -qi nvidia build/cards.txt ;;
+		amd) grep -qiE "amd|radeon|gfx" build/cards.txt ;;
+	esac
 }
 # fetch <package> <version as a pattern>: unpacks a package from the archive of Arch Linux into the folder opencl
 fetch() {
@@ -114,6 +119,12 @@ else
 		say "OpenCL still does not find the card. Please run this once, and then this script again:"
 		say "    sudo pacman -S --needed opencl-nvidia ocl-icd"
 		say "If the versions do not match: sudo pacman -Syu, then restart the computer. To go on without the card: bash gan.sh --no-card"
+		finish "The posits cannot use the graphics card." 1
+	elif [ "$kind" = amd ]; then
+		say "OpenCL does not find the card. Please run this once, and then this script again:"
+		say "    $(bash tools/find-card.sh opencl)"
+		say "$(bash tools/find-card.sh note)"
+		say "To go on without the card: bash gan.sh --no-card"
 		finish "The posits cannot use the graphics card." 1
 	else say "OpenCL finds none, so the processor computes the posits"; fi
 fi

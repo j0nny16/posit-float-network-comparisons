@@ -202,10 +202,11 @@ private:
 	std::thread thread;
 };
 
-constexpr int no_such_card = 10;
+constexpr int no_such_card = 10, other_kind = 11;
 
-// the settings for card number "index", and the time of the steps with it, in the file "to"
-int try_card(std::size_t index, unsigned threads, const std::string& to) {
+// the settings for card number "index", and the time of the steps with it, in the file "to". Cards of their own and
+// integrated ones have their turns one after the other
+int try_card(std::size_t index, unsigned threads, const std::string& to, bool integrated) {
 	const Watchdog dog(150);
 	set_parallel_threads(threads);
 	std::vector<cl::Candidate> all;
@@ -213,6 +214,7 @@ int try_card(std::size_t index, unsigned threads, const std::string& to) {
 	catch (const cl::Error&) {}                           // no OpenCL
 	if (index >= all.size()) return no_such_card;
 	const cl::Candidate& c = all[index];
+	if ((cl::value_of<cl_bool>(c.id, CL_DEVICE_HOST_UNIFIED_MEMORY) != 0) != integrated) return other_kind;
 	device::Tuning t;
 	t.processor = device::processor_name();
 	t.processors = device::processors();
@@ -279,7 +281,7 @@ double used_by_others() {
 
 int main(int argc, char** argv) {
 	std::setvbuf(stdout, nullptr, _IOLBF, 0);
-	if (argc == 5 && std::string(argv[1]) == "--try") return try_card(std::strtoul(argv[2], nullptr, 10), unsigned(std::strtoul(argv[3], nullptr, 10)), argv[4]);
+	if (argc == 6 && std::string(argv[1]) == "--try") return try_card(std::strtoul(argv[2], nullptr, 10), unsigned(std::strtoul(argv[3], nullptr, 10)), argv[4], std::string(argv[5]) == "integrated");
 	if (argc == 2 && std::string(argv[1]) == "--list") {
 		std::size_t found = 0;
 		try { for (const cl::Candidate& c : device::cards()) { std::printf("%s, %s\n", c.name.c_str(), c.platform_name.c_str()); ++found; } }
@@ -305,15 +307,17 @@ int main(int argc, char** argv) {
 
 	const std::string file = std::string(POSIT_TUNE_PROGRAM) + ".txt", trial = file + ".try";
 	double fastest = wants_card ? std::numeric_limits<double>::infinity() : 0.95;      // for less than that a card is not worth it
-	for (std::size_t i = 0; i < 16; ++i) {
+	// the graphics of the processor only if no card of its own is worth it: it is slower, and that of a Ryzen computed wrong bits
+	for (const bool integrated : { false, true }) for (std::size_t i = 0; i < 16 && !(integrated && !best.card.empty()); ++i) {
 		std::error_code none;
 		std::filesystem::remove(trial, none);
 		std::filesystem::remove(trial + ".time", none);
-		const int status = std::system(format_text("\"%s\" --try %zu %u \"%s\"", POSIT_TUNE_PROGRAM, i, best.threads, trial.c_str()).c_str());
+		const int status = std::system(format_text("\"%s\" --try %zu %u \"%s\" %s", POSIT_TUNE_PROGRAM, i, best.threads, trial.c_str(), integrated ? "integrated" : "own").c_str());
 		if (status == no_such_card || (status >> 8) == no_such_card) {
-			if (i == 0) std::printf("Card       none with OpenCL\n");
+			if (i == 0 && !integrated) std::printf("Card       none with OpenCL\n");
 			break;
 		}
+		if ((status >> 8) == other_kind) continue;
 		device::Tuning t;
 		double time[2], alone[2];
 		std::ifstream f(trial + ".time");

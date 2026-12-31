@@ -81,16 +81,32 @@ template<class... Posits> Session& start() {
 		return {};
 	};
 	std::optional<cl::Candidate> card;
+	// The file fits, but this program sees no such card, while posit-tune still does: a library here hides it. To tune anew
+	// would only replace good settings
+	const auto hidden = [&] {
+		if (use == "cpu" || !read(t, file) || t.card.empty()) return false;
+		try { for (const cl::Candidate& c : cards()) if (c.name == t.card) return false; }       // another driver
+		catch (const cl::Error&) {}
+		FILE* const list = popen(("\"" + std::string(POSIT_TUNE_PROGRAM) + "\" --list").c_str(), "r");
+		if (list == nullptr) return false;
+		bool there = false;
+		char line[512];
+		while (std::fgets(line, sizeof line, list)) there |= std::string(line) == t.card + ", " + t.platform + "\n";
+		pclose(list);
+		return there;
+	};
 	const auto known = [&] { return read(t, file) && (use == "cpu" || t.card.empty() || (card = card_is_there())); };
 	const char* const threads = std::getenv("POSIT_THREADS");
 	if (threads && use == "cpu") t.threads = 1;              // nothing is left to find out
-	else if (!known()) {
-		std::printf("No settings for this computer yet, posit-tune looks for the fastest ones\n");
-		std::fflush(stdout);
-		const bool tuned = std::system(("\"" + std::string(POSIT_TUNE_PROGRAM) + "\"").c_str()) == 0;
-		if (tuned && !known() && read(t, file) && !t.card.empty())
-			std::fprintf(stderr, "posit-tune found the card %s, but this program does not see it. Without LibTorch in it, it might: see tools/try-card.sh\n", t.card.c_str());
-		else if (!tuned || !known()) {
+	else {
+		bool ready = known(), no_view = !ready && hidden();
+		if (!ready && !no_view) {
+			std::printf("No settings for this computer yet, posit-tune looks for the fastest ones\n");
+			std::fflush(stdout);
+			if (std::system(("\"" + std::string(POSIT_TUNE_PROGRAM) + "\"").c_str()) == 0) { ready = known(); no_view = !ready && hidden(); }
+		}
+		if (no_view) std::fprintf(stderr, "posit-tune finds the card %s, but this program does not see it: a library in it hides the card, probably LibTorch. See tools/try-card.sh\n", t.card.c_str());
+		else if (!ready) {
 			std::fprintf(stderr, "posit-tune failed: the processor computes, with all threads\n");
 			t = Tuning();
 			t.threads = processors();

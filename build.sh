@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # build.sh: builds everything for this computer and finds the fastest settings.
 #   bash build.sh                    fetches the libraries and the images, builds, runs posit-tune
-#   bash build.sh --libtorch         also fetches LibTorch, for the networks in floats: for cards of NVIDIA if there is
-#                                    one (2.4 GB), otherwise for the processor (180 MB)
-#   bash build.sh --libtorch cpu     the same, but choose: cpu, cuda or rocm (cards of AMD, 4.5 GB)
+#   bash build.sh --libtorch         also fetches LibTorch, for the networks in floats. tools/find-card.sh says which one fits:
+#                                    for cards of NVIDIA (2.4 GB), for cards of AMD (4.5 GB) or for the processor (180 MB)
+#   bash build.sh --libtorch cpu     the same, but choose: cpu, cuda or rocm (AMD)
 #   bash build.sh --no-tune          leaves posit-tune out; the programs run it when they need it
 #   bash build.sh --tune             only runs posit-tune again, for example after an update of the graphics driver
 #   bash build.sh --cifar            also fetches CIFAR-10 for resnet (170 MB)
@@ -21,7 +21,9 @@ while [ $# -gt 0 ]; do
 		--libtorch)
 			case ${2:-} in
 				cpu|cuda|rocm) torch=$2; shift ;;
-				*) torch=cpu; [ -r /proc/driver/nvidia/version ] && torch=cuda ;;
+				*) torch=$(bash tools/find-card.sh libtorch)
+					echo "Card: $(bash tools/find-card.sh card) $(bash tools/find-card.sh chip), so LibTorch for $torch"
+					note=$(bash tools/find-card.sh note); [ -z "$note" ] || echo "$note" ;;
 			esac ;;
 		--no-tune) tune=0 ;;
 		--cifar) extra="$extra cifar" ;;

@@ -94,8 +94,14 @@ int main(int argc, char** argv) {
 		posit_cl::Settings set;
 		set.dot = posit_cl::probe_dots(d, quiet, -1);
 		set.memory = std::min<std::size_t>(std::size_t(256) << 20, d.info<cl_ulong>(CL_DEVICE_MAX_MEM_ALLOC_SIZE));
-		failed += check<8, 0>(d, set, cases, seed) + check<8, 1>(d, set, cases, seed) + check<8, 2>(d, set, cases, seed) + check<8, 3>(d, set, cases, seed) + check<8, 4>(d, set, cases, seed);
-		failed += check<16, 1>(d, set, cases, seed) + check<16, 2>(d, set, cases, seed) + check<16, 3>(d, set, cases, seed) + check<16, 4>(d, set, cases, seed) + check<32, 2>(d, set, cases, seed);
+		// with panels of 16 rows and of 8: how the last one is filled depends on that
+		for (const char* const shape : { "32x16x4x2", "64x8x4x2" }) {
+			posit_cl::parse(shape, set.planes);
+			posit_cl::parse(shape, set.one_plane);
+			std::printf("with the shape %s\n", shape);
+			failed += check<8, 0>(d, set, cases, seed) + check<8, 1>(d, set, cases, seed) + check<8, 2>(d, set, cases, seed) + check<8, 3>(d, set, cases, seed) + check<8, 4>(d, set, cases, seed);
+			failed += check<16, 1>(d, set, cases, seed) + check<16, 2>(d, set, cases, seed) + check<16, 3>(d, set, cases, seed) + check<16, 4>(d, set, cases, seed) + check<32, 2>(d, set, cases, seed);
+		}
 	}
 	std::printf(failed ? "FAILED\n" : "ALL OK\n");
 	std::fflush(stdout);

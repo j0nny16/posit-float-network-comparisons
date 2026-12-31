@@ -20,6 +20,7 @@
 #include "cifar.hpp"
 #include "data.hpp"
 #include "scales.hpp"
+#include "separate.hpp"
 #include "trainer.hpp"
 #include "device/start.hpp"
 
@@ -180,6 +181,7 @@ int main(int argc, char** argv) {
 		}
 		jobs.emplace_back(found, mine);
 	}
+	hand_over_posits(argv, types);
 	for (const auto& [k, options] : jobs) {
 		if (options.net == "resnet") run<Cifar>(*k, options);
 		else run<Dataset>(*k, options);
