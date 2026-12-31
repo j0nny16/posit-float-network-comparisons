@@ -1,7 +1,7 @@
 // gan.cpp: trains the GAN of the notebook with several number types, one after the other
 //
 //   gan <type> [<type> ...] [--channels 256] [--epochs 100] [--batches 0] [--batch 64] [--rate 0.0002] [--beta1 0.5]
-//       [--loss-scale x] [--seed 42] [--fashion] [--layer-tanh] [--resume] [--name x] [--output folder] [--states folder]
+//       [--loss-scale x] [--seed 42] [--fashion] [--layer-tanh] [--resume] [--no-judge] [--name x] [--output folder] [--states folder]
 //
 //   gan --card                fails if LibTorch cannot compute on a graphics card
 //
@@ -43,7 +43,7 @@ const std::map<std::string, std::unique_ptr<Gan> (*)(const GanOptions&)>& known(
 	return all;
 }
 int usage() {
-	std::printf("gan <type> [<type> ...] [--channels 256] [--epochs 100] [--batches 0] [--batch 64] [--rate 0.0002] [--beta1 0.5] [--loss-scale 1] [--seed 42] [--fashion] [--layer-tanh] [--resume] [--name x] [--output folder] [--states folder]\nIn this program:");
+	std::printf("gan <type> [<type> ...] [--channels 256] [--epochs 100] [--batches 0] [--batch 64] [--rate 0.0002] [--beta1 0.5] [--loss-scale 1] [--seed 42] [--fashion] [--layer-tanh] [--resume] [--no-judge] [--name x] [--output folder] [--states folder]\nIn this program:");
 	for (const auto& [type, make] : known()) std::printf(" %s", type.c_str());
 	std::printf("\n");
 	return 2;
@@ -54,7 +54,7 @@ std::vector<float> noise(std::uint64_t seed, std::size_t images) {
 	for (float& x : z) x = float(r.normal());
 	return z;
 }
-Images all_images(const Dataset& d) {
+[[maybe_unused]] Images all_images(const Dataset& d) {
 	Images i;
 	const Batch b = d.batch(0, 0, d.size());
 	i.pixels = b.input;
@@ -156,12 +156,13 @@ int main(int argc, char** argv) {
 	GanOptions o;
 	std::vector<std::string> types;
 	std::string name = "run", folder = std::string(PROJECT_FOLDER) + "/results", states;
-	bool resume = false;
+	bool resume = false, judged = true;
 	for (int i = 1; i < argc; ++i) {
 		const std::string a = argv[i];
 		if (a == "--fashion") { o.dataset = "FashionMNIST"; continue; }
 		if (a == "--layer-tanh") { o.nearest_tanh = false; continue; }
 		if (a == "--resume") { resume = true; continue; }
+		if (a == "--no-judge") { judged = false; continue; }
 		if (a.rfind("--", 0) != 0) { types.push_back(a); continue; }
 		if (i + 1 == argc) return usage();
 		const char* const v = argv[++i];
@@ -187,10 +188,11 @@ int main(int argc, char** argv) {
 	const std::string data = std::string(PROJECT_FOLDER) + "/data/" + o.dataset;
 	Dataset train(data, d, true);
 	std::unique_ptr<Judge> judge;
+	(void)judged;
 #ifdef WITH_LIBTORCH
 	std::filesystem::create_directories(folder);
-	judge = make_judge(all_images(train), all_images(Dataset(data, d, false)), folder + "/judge_" + o.dataset + ".pt");
-	std::printf("The judge reads %.2f %% of the test images. Real images have the distance %.2f\n", 100 * judge->accuracy(), judge->real_distance());
+	if (judged) judge = make_judge(all_images(train), all_images(Dataset(data, d, false)), folder + "/judge_" + o.dataset + ".pt");
+	if (judge) std::printf("The judge reads %.2f %% of the test images. Real images have the distance %.2f\n", 100 * judge->accuracy(), judge->real_distance());
 #endif
 	int failed = 0;
 	for (const std::string& t : types) {

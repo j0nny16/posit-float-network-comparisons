@@ -7,8 +7,10 @@
 // POSIT_THREADS=n: another number of threads
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 #include "layers.hpp"
@@ -20,6 +22,22 @@ namespace device {
 inline std::vector<cl::Candidate> cards() {
 	std::vector<cl::Candidate> found;
 	for (const cl::Candidate& c : cl::candidates()) if (c.type & CL_DEVICE_TYPE_GPU) found.push_back(c);
+	return found;
+}
+
+// what this program sees, which may be less than posit-tune: other libraries in it can hide the driver. Returns their number
+inline std::size_t list_cards() {
+	std::size_t found = 0;
+	try { for (const cl::Candidate& c : cards()) { std::printf("Card       %s, %s, driver %s\n", c.name.c_str(), c.platform_name.c_str(), cl::text_of(c.id, CL_DRIVER_VERSION).c_str()); ++found; } }
+	catch (const cl::Error& e) { std::printf("%s\n", e.what()); }
+	if (found == 0) std::printf("Card       none with OpenCL\n");
+	std::ifstream maps("/proc/self/maps");
+	std::set<std::string> files;
+	for (std::string line; std::getline(maps, line);)
+		for (const char* part : { "libhsa-runtime", "libamd_comgr", "libamdocl", "libamdhip", "libOpenCL" })
+			if (line.find(part) != std::string::npos) files.insert(line.substr(line.find('/')));
+	for (const std::string& f : files) std::printf("Loaded     %s\n", f.c_str());
+	std::fflush(stdout);
 	return found;
 }
 
@@ -69,7 +87,10 @@ template<class... Posits> Session& start() {
 	else if (!known()) {
 		std::printf("No settings for this computer yet, posit-tune looks for the fastest ones\n");
 		std::fflush(stdout);
-		if (std::system(("\"" + std::string(POSIT_TUNE_PROGRAM) + "\"").c_str()) != 0 || !known()) {
+		const bool tuned = std::system(("\"" + std::string(POSIT_TUNE_PROGRAM) + "\"").c_str()) == 0;
+		if (tuned && !known() && read(t, file) && !t.card.empty())
+			std::fprintf(stderr, "posit-tune found the card %s, but this program does not see it. Without LibTorch in it, it might: see tools/try-card.sh\n", t.card.c_str());
+		else if (!tuned || !known()) {
 			std::fprintf(stderr, "posit-tune failed: the processor computes, with all threads\n");
 			t = Tuning();
 			t.threads = processors();
@@ -89,7 +110,10 @@ template<class... Posits> Session& start() {
 		}
 		catch (const cl::Error& e) { std::fprintf(stderr, "Without the graphics card: %s\n", e.what()); }
 	}
-	else if (use == "gpu") std::fprintf(stderr, "POSIT_USE=gpu: posit-tune chose no card. \"posit-tune --card\" takes the fastest one in any case\n");
+	if (use == "gpu" && !with_card) {
+		std::fprintf(stderr, "POSIT_USE=gpu: there is no card to use. If posit-tune found one but did not choose it, \"posit-tune --card\" does\n");
+		std::exit(3);
+	}
 	std::printf("Settings: %u threads, %s\n", unsigned(parallel_threads()), with_card ? ("graphics card " + t.card + (use == "gpu" ? " for every layer" : " for the layers that are faster there")).c_str() : "no graphics card");
 	return session;
 }

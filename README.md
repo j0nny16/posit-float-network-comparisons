@@ -42,11 +42,15 @@ bash build.sh --libtorch
 ```
 
 This ends with `posit-tune`. Without `--libtorch` there are only the networks in posits. `--libtorch cpu`, `cuda` or `rocm` chooses the version
-of LibTorch; the one for ROCm has not been tried yet.
+of LibTorch. The one for ROCm (6.4) computes floats on a Radeon RX 7900 XTX, but it can hide the card from posits, see below.
 
 Posits use a graphics card as soon as there is an OpenCL driver: `opencl-nvidia` (Arch), and for AMD `rocm-opencl-icd` (newer Ubuntu; on 24.04 ROCm from AMD),
 `rocm-opencl-runtime` (Arch) or `rocm-opencl` (Fedora). With AMD the user has to be in the groups `render` and `video`. `clinfo -l`
 must show the card.
+
+If `posit-tune` finds a card of AMD and `build/compare --cards` does not: LibTorch brings an older ROCm, and OpenCL of the system gets the wrong
+libraries. `tools/try-card.sh` tries several ways around it and shows a table, `tools/on-card.sh found compare ...` then starts a program in the
+best one. On cards of AMD, `build/compare-posits` and `build/gan-posits` are the same programs without LibTorch.
 
 ## How the fastest settings are found
 
@@ -63,6 +67,7 @@ that differs is not used any more. No approximations are switched on.
 | Variable | Effect |
 |---|---|
 | `POSIT_USE=cpu` or `gpu` | only the processor, or everything on the card |
+| `POSIT_OPENCL=own` | OpenCL gets a copy of its libraries for itself, see `tools/on-card.sh` |
 | `POSIT_THREADS=8` | a fixed number of threads |
 | `POSIT_REPORT=1` | shows both times of every layer at the end |
 | `FLOAT_USE=cpu` or `gpu` | the same choice for the GAN in floats |

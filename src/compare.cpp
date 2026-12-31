@@ -2,6 +2,7 @@
 //
 //   compare <classify|fc|conv|resnet> <type> [<type> ...] [--epochs 10] [--batches 0] [--batch 128] [--rate 0.001] [--noise 0.3]
 //           [--loss-scale x] [--seed 42] [--fashion] [--cosine | --constant]
+//   compare --cards      the graphics cards that posits could use in this program
 //
 // resnet is ResNet-20 on CIFAR-10. It lowers the rate as half a cosine over the epochs, the others keep it (--cosine, --constant).
 //
@@ -20,6 +21,7 @@
 #include "data.hpp"
 #include "scales.hpp"
 #include "trainer.hpp"
+#include "device/start.hpp"
 
 #define RUN(net, type, make) std::unique_ptr<Trainer> make(const Options&);
 #include "runs.inc"
@@ -138,6 +140,7 @@ int run(const Known& k, const Options& o) {
 }
 
 int main(int argc, char** argv) {
+	if (argc == 2 && std::string(argv[1]) == "--cards") return device::list_cards() == 0;
 	Options o;
 	std::vector<std::string> types;
 	bool scale_given = false;
