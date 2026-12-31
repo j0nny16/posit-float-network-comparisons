@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <filesystem>
 #include <sstream>
 #include <optional>
@@ -174,13 +175,14 @@ Rounding parse(const std::string& name, bool everywhere) {
 
 // The weights in the format: every matrix of every layer is a tensor of its own, with blocks along its inputs. The
 // vectors of the normalizations only with --everywhere
-Model rounded_model(const Model& m, const Rounding& r) {
+Model rounded_model(const Model& m, const Rounding& r, unsigned threads) {
 	Model out = m;
 	const std::size_t d = std::size_t(m.c.dim), h = std::size_t(m.c.hidden), L = std::size_t(m.c.layers), kv = std::size_t(m.kv_dim());
+	std::vector<std::function<void()>> parts;            // one for every matrix, for the threads
 	const auto matrices = [&](std::size_t at, std::size_t count, std::size_t rows, std::size_t inputs) {
 		for (std::size_t i = 0; i < count; ++i) {
 			float* const w = out.all.data() + at + i * rows * inputs;
-			rounded::round(r.weights, rows, inputs, 1, w, w);
+			parts.push_back([=, &r] { rounded::round(r.weights, rows, inputs, 1, w, w); });
 		}
 	};
 	matrices(m.embedding, 1, std::size_t(m.c.vocab), d);
@@ -192,6 +194,10 @@ Model rounded_model(const Model& m, const Rounding& r) {
 	matrices(m.w1, L, h, d);
 	matrices(m.w2, L, d, h);
 	matrices(m.w3, L, h, d);
+	std::atomic<std::size_t> next{ 0 };
+	std::vector<std::thread> workers;
+	for (unsigned t = 0; t < threads; ++t) workers.emplace_back([&] { for (std::size_t i; (i = next++) < parts.size();) parts[i](); });
+	for (std::thread& w : workers) w.join();
 	if (r.everywhere) for (const std::size_t at : { m.rms_att, m.rms_ffn })
 		for (std::size_t i = 0; i < L * d; ++i) out.all[at + i] = r.keep(out.all[at + i]);
 	if (r.everywhere) for (std::size_t i = 0; i < d; ++i) out.all[m.rms_final + i] = r.keep(out.all[m.rms_final + i]);
@@ -410,7 +416,7 @@ int main(int argc, char** argv) {
 	double reference_loss = NAN;
 	for (const std::string& name : names) {
 		const Rounding r = parse(name, everywhere && name != "float32");
-		const Model m = rounded_model(model, r);
+		const Model m = rounded_model(model, r, threads);
 		const auto start = std::chrono::steady_clock::now();
 		std::vector<Result> results(sequences.size());
 		std::atomic<std::size_t> next{ 0 };
