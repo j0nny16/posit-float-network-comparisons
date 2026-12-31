@@ -34,6 +34,9 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#ifdef __AVX__
+#include <immintrin.h>
+#endif
 #include <positnn/rounded/formats.hpp>
 #include "../halves.hpp"
 
@@ -222,10 +225,14 @@ struct State {
 
 // The sum of products in double, taken in 16 parts at once
 double dot(const float* a, const float* b, int n) {
-	typedef float Four __attribute__((vector_size(16), aligned(4), may_alias));
+	[[maybe_unused]] typedef float Four __attribute__((vector_size(16), aligned(4), may_alias));
 	typedef double Wide __attribute__((vector_size(32)));
 	Wide part[4] = {};
+#ifdef __AVX__
+	const auto at = [](const float* p) { return Wide(_mm256_cvtps_pd(_mm_loadu_ps(p))); };      // g++ 13 makes slow code of the line below
+#else
 	const auto at = [](const float* p) { return __builtin_convertvector(*reinterpret_cast<const Four*>(p), Wide); };
+#endif
 	int j = 0;
 	for (; j + 16 <= n; j += 16) {
 		part[0] += at(a + j) * at(b + j);
