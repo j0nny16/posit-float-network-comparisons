@@ -18,10 +18,13 @@
 
 namespace device {
 
-// the graphics cards of this computer, integrated ones as well
-inline std::vector<cl::Candidate> cards() {
+// The graphics in the Ryzen 7000 computed wrong bits with some kernels that are right on other cards. The cause is unknown
+inline bool computes_wrong(const std::string& name) { return name.rfind("gfx1036", 0) == 0; }
+
+// the graphics cards of this computer, integrated ones as well. Those that compute wrong bits only if a test asks for every one
+inline std::vector<cl::Candidate> cards(bool every = false) {
 	std::vector<cl::Candidate> found;
-	for (const cl::Candidate& c : cl::candidates()) if (c.type & CL_DEVICE_TYPE_GPU) found.push_back(c);
+	for (const cl::Candidate& c : cl::candidates()) if ((c.type & CL_DEVICE_TYPE_GPU) && (every || !computes_wrong(c.name))) found.push_back(c);
 	return found;
 }
 

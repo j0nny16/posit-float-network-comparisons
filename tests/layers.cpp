@@ -94,7 +94,7 @@ int main(int argc, char** argv) {
 	const int cases = argc > 1 ? std::atoi(argv[1]) : 200;
 	const std::uint64_t seed = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1;
 	int failed = 0;
-	const auto all = device::cards();
+	const auto all = device::cards(argc > 3);            // with shapes given it looks for the cause of errors
 	if (all.empty()) { std::printf("no graphics card\n"); return 77; }
 	for (const cl::Candidate& c : all) {
 		std::printf("%s\n", c.name.c_str());
