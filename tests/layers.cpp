@@ -30,6 +30,7 @@ int check(const cl::Device& d, const posit_cl::Settings& set, int cases, std::ui
 			return x;
 		};
 		const int kind = n % 4;
+		card.finer = n / 4 % 2;                                // a network gets there when a layer is called again
 		std::vector<P> expected, found;
 		std::string shape;
 		if (kind == 0) {

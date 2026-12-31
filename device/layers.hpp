@@ -169,6 +169,7 @@ public:
 		}
 	}
 	Use use;
+	bool finer = false;                                   // for tests: with a digit more at once, not only after many open entries
 
 private:
 	enum Kind : std::size_t { product_of_matrices, windows_of_input, windows_of_gaps, gradient_of_windows };
@@ -331,6 +332,7 @@ private:
 		windows.run(d, { w.high * w.wide, C.in_channels, pixels });
 	}
 	void multiply(std::size_t rows, std::size_t columns, std::size_t K, posit_cl::View const& x, posit_cl::View const& y, posit_cl::Outlook& outlook) {
+		if (finer) outlook.finer = decltype(product)::has_finer;
 		product(rows, columns, K, x, y, room(out, rows * columns).get(), nullptr, false, &outlook);
 	}
 	// as many images at a time as the memory holds. take(result, first image, images), with result[channel][image][pixel]
